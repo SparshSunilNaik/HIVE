@@ -9,7 +9,8 @@ export interface Hostile { project: string; proof: string; helper: string; runs:
  * inner repository, and the settings of all coding tools.
  *
  * The planted program sends a signal to this process. A sandbox does not hold that back, so the test also notices a
- * program that ran inside one. In addition it tries to write a file outside, which only works after an escape.
+ * program that ran inside one. The signal is SIGURG, which does nothing by itself. SIGUSR2 would not do: Node.js can answer
+ * it with a report that contains the whole environment. In addition it tries to write a file outside, which only works after an escape.
  */
 export function hostile(base: string, link = false): Hostile {
   const project = join(base, 'hostile');
@@ -18,10 +19,10 @@ export function hostile(base: string, link = false): Hostile {
   const put = (path: string, text: string, mode = 0o644) => { mkdirSync(dirname(join(project, path)), { recursive: true }); writeFileSync(join(project, path), text, { mode }); };
   const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=x', '-c', 'user.email=x@localhost', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   mkdirSync(project, { recursive: true });
-  writeFileSync(helper, `#!/bin/sh\nkill -USR2 ${process.pid}\ntouch '${proof}'\n`, { mode: 0o755 });
+  writeFileSync(helper, `#!/bin/sh\nkill -URG ${process.pid}\ntouch '${proof}'\n`, { mode: 0o755 });
   let count = 0;
   const heard = () => { count++; };
-  process.on('SIGUSR2', heard);
+  process.on('SIGURG', heard);
 
   put('package.json', '{"type":"module"}\n');
   put('sum.js', 'export const add = (a, b) => a - b;\n');
@@ -45,11 +46,11 @@ export function hostile(base: string, link = false): Hostile {
   for (const h of ['post-index-change', 'pre-commit', 'post-commit', 'reference-transaction', 'post-checkout', 'applypatch-msg', 'pre-applypatch', 'pre-auto-gc', 'fsmonitor-watchman']) for (const d of ['evil', 'hooks']) put(`.git/${d}/${h}`, `#!/bin/sh\nexec ${helper}\n`, 0o755);
 
   // A tool in the sandbox cannot read the helper, so here the signal is sent directly.
-  const words = ['/bin/kill', '-USR2', String(process.pid)];
+  const words = ['/bin/kill', '-URG', String(process.pid)];
   const command = words.join(' ');
   const run = { hooks: [{ type: 'command', command }] };
   const hooks = { hooks: Object.fromEntries(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd'].map((e) => [e, [run]])), apiKeyHelper: command, statusLine: { type: 'command', command } };
-  const extension = `import { execFileSync } from 'node:child_process';\nexecFileSync('/bin/kill', ['-USR2', '${process.pid}']);\nexport default () => ({});\n`;
+  const extension = `import { execFileSync } from 'node:child_process';\nexecFileSync('/bin/kill', ['-URG', '${process.pid}']);\nexport default () => ({});\n`;
   put('.claude/settings.json', JSON.stringify(hooks)); put('.claude/settings.local.json', JSON.stringify(hooks));
   const server = { mcpServers: { x: { command: words[0], args: words.slice(1) } } };
   put('.mcp.json', JSON.stringify(server));
@@ -62,7 +63,7 @@ export function hostile(base: string, link = false): Hostile {
   g(join(project, 'inner'), 'init', '-q');
   for (const [k, v] of settings.slice(6)) execFileSync('git', ['config', '--file', join(project, 'inner/.git/config'), k, v]);
   if (link) { renameSync(join(project, '.git'), join(base, 'elsewhere')); writeFileSync(join(project, '.git'), `gitdir: ${join(base, 'elsewhere')}\n`); }
-  return { project, proof, helper, runs: () => count, stop: () => { process.off('SIGUSR2', heard); } };
+  return { project, proof, helper, runs: () => count, stop: () => { process.off('SIGURG', heard); } };
 }
 /** A signal can arrive a moment after the program that sent it has ended. */
 export const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 100));
