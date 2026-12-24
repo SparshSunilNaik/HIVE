@@ -62,7 +62,7 @@ Agents at work, letters, clocks and check marks come from recorded events. Strol
 ## Documentation
 
 - [Missions: create, review, run, read](docs/missions.md)
-- [Agents and roles](docs/agents.md)
+- [Agents and roles](docs/roles.md)
 - [Models](docs/models.md)
 - [Scheduler and resources](docs/scheduler.md)
 - [Laboratory and simulation](docs/laboratory.md)
