@@ -977,7 +977,7 @@ export class Engine {
       const tokens = { prompt: answer.tokens.promptTokens, completion: answer.tokens.completionTokens };
       if (access === 'write') {
         if (!answer.patch!.changes.length) throw new HiveError('invalid_output', 'The tool changed no file.');
-        const proposal: Proposal = { summary: answer.text.trim().slice(0, 6000), patch: answer.patch!.text, changes: answer.patch!.changes, by: tool.label, leftOut: answer.leftOut };
+        const proposal: Proposal = { summary: answer.text.trim().slice(0, 6000), patch: answer.patch!.text, changes: answer.patch!.changes, by: tool.label, leftOut: answer.leftOut, ignored: answer.patch!.ignored };
         return { produced: { content: JSON.stringify(proposal, null, 2), mediaType: 'application/json' }, model, tokens, info };
       }
       if (!structured) {

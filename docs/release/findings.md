@@ -36,3 +36,16 @@ An independent reviewer read and ran a frozen copy of the code.
 | C23 | Low | Deleting a mission while its plan was drafted left an event behind | yes | fixed, test |
 | C24 | Low | The page kept the tasks of all finished missions in memory | read in code | fixed, test |
 | C25 | Low | The documentation gave coordinators a role they do not have | read in text | fixed |
+
+## Security review of the coding tools and the interface for programs
+
+Another independent reviewer read and ran a frozen copy (commit `d13c918`). None of this code was in 0.9.0-rc.1. Tests: `test/unit/workspace.test.ts`.
+
+| # | Severity | Fault | Reproduced | State |
+| --- | --- | --- | --- | --- |
+| S1 | High | A project whose Git configuration names a program for missing objects could start that program outside the sandbox, when HIVE listed the files | yes | fixed, test. Git no longer sees the configuration of a project |
+| S2 | Medium | Files such as `.npmrc`, `.git-credentials`, `prod.env` and `terraform.tfvars` were copied for the tool | yes | fixed, test |
+| S3 | Medium | A project could tell Git to track the settings that HIVE writes for a tool, so that they became part of the patch. New files that the project ignores were missing without a word | yes | fixed, test. The report names them |
+| S4 | Medium | A repository that a tool creates inside the copy was only refused after Git had looked at it. Found while fixing S1 | yes, that it was looked at | fixed, test |
+
+The reviewer found no fault in: the keys and origin checks, the separation of programs and owner, the handling of commands, links and paths, the display of model text, and the filter for environment variables.

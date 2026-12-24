@@ -1,5 +1,5 @@
 /** What a `harness` task stores when it changed files. */
-export interface Proposal { summary: string; patch: string; changes: { path: string; status: string; added: number; removed: number }[]; by: string; leftOut: string[] }
+export interface Proposal { summary: string; patch: string; changes: { path: string; status: string; added: number; removed: number }[]; by: string; leftOut: string[]; ignored?: string[] }
 /** What a `command` task stores. */
 export interface TrialRecord { proposal: string | null; applies: boolean; passed: boolean | null; detail: string; output: string }
 

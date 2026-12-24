@@ -277,7 +277,7 @@ export const TOOLS: Record<string, Tool> = {
       if (!best) return { data: { chosen: null, ranked: [] }, verdict: 'fail', detail: 'No tool produced a change.' };
       const good = rank(best.trial) < 2;
       return {
-        data: { chosen: best.key, by: best.proposal.by, tested, passed: best.trial?.passed ?? null, summary: best.proposal.summary, patch: best.proposal.patch, changes: best.proposal.changes, leftOut: best.proposal.leftOut, ranked: all.map((a) => ({ key: a.key, by: a.proposal.by, lines: lines(a.proposal), files: a.proposal.changes.length, passed: a.trial?.passed ?? null, applies: a.trial?.applies ?? false, detail: a.trial?.detail ?? 'It was not tried.' })) },
+        data: { chosen: best.key, by: best.proposal.by, tested, passed: best.trial?.passed ?? null, summary: best.proposal.summary, patch: best.proposal.patch, changes: best.proposal.changes, leftOut: best.proposal.leftOut, ignored: best.proposal.ignored, ranked: all.map((a) => ({ key: a.key, by: a.proposal.by, lines: lines(a.proposal), files: a.proposal.changes.length, passed: a.trial?.passed ?? null, applies: a.trial?.applies ?? false, detail: a.trial?.detail ?? 'It was not tried.' })) },
         verdict: good ? 'pass' : 'fail',
         detail: `${all.length > 1 ? `${all.filter((a) => rank(a.trial) < 2).length} of ${all.length} changes ${tested ? 'passed' : 'fit'}. ` : ''}${best.trial?.detail ?? 'The change was not tried.'}`,
       };
@@ -299,6 +299,7 @@ export const TOOLS: Record<string, Tool> = {
         risky.length ? `**Look closely:** it touches files that can start programs or set up services: ${risky.join(', ')}.` : '',
         guards.length ? `**Tests changed:** it changes files that test the project: ${guards.map(cell).join(', ')}. A run that passes says less then.` : '',
         pick.ranked.length > 1 ? `## All proposals\n\n| Proposal | Made by | Lines | Result |\n| --- | --- | ---: | --- |\n${pick.ranked.map((r: any) => `| ${r.key}${r.key === pick.chosen ? ' (chosen)' : ''} | ${cell(r.by)} | ${r.lines} | ${state(r)} |`).join('\n')}` : '',
+        pick.ignored?.length ? `The tool also made files that your project tells Git to ignore. They are not in the patch: ${pick.ignored.slice(0, 12).map(cell).join(', ')}${pick.ignored.length > 12 ? ' and more' : ''}.` : '',
         pick.leftOut?.length ? `HIVE did not show these files to the tools: ${pick.leftOut.slice(0, 12).map(cell).join(', ')}${pick.leftOut.length > 12 ? ' and more' : ''}.` : '',
         '## Apply it\n\nYour folder is unchanged. Save the patch from this page, read it, then run `git apply` with its file name in the project folder.',
       ].filter(Boolean).join('\n\n') + '\n' };

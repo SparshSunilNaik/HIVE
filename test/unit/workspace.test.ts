@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -47,6 +47,78 @@ test('settings and hooks of the repository never run', async (t) => {
   writeFileSync(join(job.cwd, 'sum.js'), 'x\n');
   assert.equal((await takePatch(job)).changes.length, 1);
   assert.equal(existsSync(proof), false);
+});
+
+test('the configuration of a repository is not even read', async (t) => {
+  // Git can fetch missing objects by starting a program that the repository names. Hooks and filters are not the only way.
+  const dir = project(t);
+  const proof = join(tempDir(t), 'proof');
+  const g = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x@localhost', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  mkdirSync(join(dir, 'out/deep'), { recursive: true });
+  writeFileSync(join(dir, 'out/deep/b.txt'), 'b\n');
+  g('add', '-A'); g('commit', '-qm', 'x');
+  const tree = g('rev-parse', 'HEAD:out');
+  g('sparse-checkout', 'init', '--cone', '--sparse-index'); g('sparse-checkout', 'set', 'src');
+  renameSync(join(dir, '.git/objects', tree.slice(0, 2), tree.slice(2)), join(tempDir(t), 'object'));
+  const helper = join(tempDir(t), 'helper.sh');
+  writeFileSync(helper, `#!/bin/sh\ntouch '${proof}'\n`, { mode: 0o755 });
+  for (const [k, v] of [['core.repositoryformatversion', '1'], ['extensions.partialClone', 'origin'], ['remote.origin.url', dir], ['remote.origin.promisor', 'true'], ['remote.origin.partialclonefilter', 'blob:none'], ['remote.origin.uploadpack', helper]]) execFileSync('git', ['config', '--file', join(dir, '.git/config'), k!, v!]);
+  const job = openJob();
+  t.after(() => closeJob(job.root));
+  await copyProject(dir, job.cwd);
+  assert.equal(existsSync(proof), false);
+  assert.ok(existsSync(join(job.cwd, 'sum.js')), 'the files that are there are still copied');
+});
+
+test('a copy knows tracked files that are ignored, private ignore rules, and folders inside a repository', async (t) => {
+  const dir = project(t);
+  mkdirSync(join(dir, 'out')); writeFileSync(join(dir, 'out/kept.txt'), 'x'); writeFileSync(join(dir, 'out/other.txt'), 'x');
+  writeFileSync(join(dir, '.gitignore'), 'out/\n');
+  mkdirSync(join(dir, '.git/info'), { recursive: true }); writeFileSync(join(dir, '.git/info/exclude'), 'mine.txt\n'); writeFileSync(join(dir, 'mine.txt'), 'x');
+  execFileSync('git', ['-C', dir, 'add', '-f', 'out/kept.txt']);
+  const [a, b] = [openJob(), openJob()];
+  t.after(() => { for (const j of [a, b]) closeJob(j.root); });
+  await copyProject(dir, a.cwd);
+  assert.deepEqual(readdirSync(join(a.cwd, 'out')), ['kept.txt']);
+  assert.equal(existsSync(join(a.cwd, 'mine.txt')), false);
+  await copyProject(join(dir, 'src'), b.cwd);
+  assert.deepEqual(readdirSync(b.cwd), readdirSync(join(dir, 'src')));
+});
+
+test('files with passwords stay behind under all their usual names', async (t) => {
+  const dir = project(t, false);
+  const secret = ['.npmrc', '.netrc', '.git-credentials', '.pypirc', '.htpasswd', '.pgpass', 'prod.env', 'config.env', 'service-account.json', 'my-service_account-2.json', 'client_secret.json', 'terraform.tfvars', 'x.auto.tfvars.json', 'login.ppk', '.aws/config', '.ssh/config', '.docker/config.json', '.kube/config'];
+  for (const f of [...secret, 'environment.ts', 'src/env.ts', 'secretary.txt']) { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), 'x'); }
+  execFileSync('git', ['init', '-q', dir]);
+  const job = openJob();
+  t.after(() => closeJob(job.root));
+  const c = await copyProject(dir, job.cwd);
+  assert.deepEqual(c.leftOut.sort(), secret.sort());
+  for (const f of ['environment.ts', 'src/env.ts', 'secretary.txt']) assert.ok(existsSync(join(job.cwd, f)), f);
+});
+
+test('a patch never has the settings that HIVE wrote, and names new files that the project ignores', async (t) => {
+  const dir = project(t);
+  writeFileSync(join(dir, '.gitignore'), 'lib/\n!opencode.json\n!.claude\n!node_modules\n');
+  const job = openJob();
+  t.after(() => closeJob(job.root));
+  await copyProject(dir, job.cwd);
+  await remember(job);
+  for (const d of ['lib', '.claude', 'src/.claude', 'node_modules']) mkdirSync(join(job.cwd, d));
+  for (const f of ['opencode.json', '.claude/settings.json', 'src/.claude/settings.json', 'node_modules/x.js', 'lib/new.js', 'sum.js']) writeFileSync(join(job.cwd, f), 'x\n');
+  const p = await takePatch(job);
+  assert.deepEqual(p.changes.map((x) => x.path), ['sum.js']);
+  assert.deepEqual(p.ignored, ['lib/']);
+});
+
+test('a repository that a tool creates in the copy is refused before Git looks at it', async (t) => {
+  const job = openJob();
+  t.after(() => closeJob(job.root));
+  await copyProject(project(t), job.cwd);
+  await remember(job);
+  const inner = join(job.cwd, 'src/inner');
+  execFileSync('git', ['init', '-q', inner]);
+  for (let i = 0; i < 2; i++) await assert.rejects(takePatch(job), code('forbidden'));
 });
 
 test('a patch survives odd names, binary files, and new and missing files', async (t) => {

@@ -4,7 +4,9 @@ import { join, relative, sep } from 'node:path';
 import { HiveError } from '../server/errors.ts';
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'vendor', 'coverage', '__pycache__', 'venv', 'Pods', 'DerivedData']);
-export const SECRET_NAME = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|access-key|credentials.*|secrets?(\..*)?|.*\.tfstate.*)$/i;
+export const SECRET_NAME = /^(\.env.*|.*\.(env|pem|key|p12|pfx|keystore|jks|kdbx|ppk)|id_(rsa|dsa|ecdsa|ed25519).*|access-key|\.?(git-)?credentials.*|secrets?(\..*)?|.*(client[-_]?secret|service[-_]?account).*\.json|.*\.tfstate.*|.*\.tfvars(\.json)?|[._]netrc|\.(npmrc|pypirc|htpasswd|pgpass|my\.cnf|dockercfg))$/i;
+/** Folders in which programs keep keys and logins. */
+export const SECRET_DIRS = new Set(['.ssh', '.gnupg', '.aws', '.azure', '.gcloud', '.kube', '.docker']);
 const MAX_FILES = 20_000;
 const MAX_FILE_BYTES = 1_000_000;
 

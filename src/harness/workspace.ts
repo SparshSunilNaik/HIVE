@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, normalize, sep } from 'node:path';
+import { basename, dirname, join, normalize, resolve as absolute, sep } from 'node:path';
 import { HiveError, redact } from '../server/errors.ts';
-import { SECRET_NAME, listFiles } from '../tools/files.ts';
+import { SECRET_DIRS, SECRET_NAME, listFiles } from '../tools/files.ts';
 
 const PREFIX = 'hive-job-';
 const MAX_FILES = 20_000;
@@ -17,7 +17,8 @@ const TOOL_FILES = ['.claude', '.codex', '.pi', '.opencode', 'opencode.json', 'o
 export interface JobDir { root: string; cwd: string; tmp: string; config: string; state: string; git: string }
 export interface Copied { files: number; bytes: number; leftOut: string[]; leftOutCount: number }
 export interface Change { path: string; status: 'added' | 'changed' | 'deleted' | 'renamed'; added: number; removed: number }
-export interface Patch { text: string; changes: Change[] }
+/** `ignored`: new files that are not in the patch, because the project tells Git to ignore them. */
+export interface Patch { text: string; changes: Change[]; ignored: string[] }
 
 /** Private to the user, and outside the data of HIVE, which holds the access key. */
 export function openJob(): JobDir {
@@ -36,9 +37,13 @@ export function closeJob(root: string): void {
   rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 }
 
-/** Git with fixed settings: nothing from the owner's configuration, no hooks, no helpers, no filters. */
-function git(args: string[], o: { cwd: string; dir?: JobDir; input?: string; signal?: AbortSignal }): Promise<string> {
-  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: '/var/empty', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...(o.dir ? { GIT_DIR: o.dir.git, GIT_WORK_TREE: o.dir.cwd } : {}) };
+/**
+ * Git with fixed settings: nothing from the owner's configuration, no hooks, no helpers, no filters, and no way to fetch
+ * anything. It always gets a history folder that HIVE made. The configuration of a project can start programs in more
+ * ways than one can switch off, so Git never gets to see it.
+ */
+function git(args: string[], o: { cwd: string; dir: { git: string; cwd: string }; index?: string; input?: string; signal?: AbortSignal }): Promise<string> {
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: '/var/empty', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', LC_ALL: 'C', GIT_DIR: o.dir.git, GIT_WORK_TREE: o.dir.cwd, ...(o.index ? { GIT_INDEX_FILE: o.index } : {}) };
   return new Promise((resolve, reject) => {
     const child = execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'core.symlinks=true', '-c', 'diff.external=', ...args],
       { cwd: o.cwd, env, maxBuffer: 64_000_000, timeout: 60_000, ...(o.signal ? { signal: o.signal } : {}) }, (error, out, err) => {
@@ -50,14 +55,35 @@ function git(args: string[], o: { cwd: string; dir?: JobDir; input?: string; sig
   });
 }
 
+/** Finds the repository of a folder by looking for ".git", without Git. */
+function repository(source: string): { top: string; git: string } | null {
+  for (let top = source; ; top = dirname(top)) {
+    const at = join(top, '.git');
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    if (stat?.isDirectory() && existsSync(join(at, 'HEAD'))) return { top, git: at };
+    // In a second working tree or a submodule this is a file with the way to the real folder.
+    const link = stat?.isFile() && stat.size < 5000 ? /^gitdir: (.+?)\s*$/.exec(readFileSync(at, 'utf8'))?.[1] : null;
+    if (link) return { top, git: absolute(top, link) };
+    if (top === dirname(top)) return null;
+  }
+}
+
 /** Names the files that belong to a project: what Git would track, or every ordinary file when there is no repository. */
 async function projectFiles(source: string): Promise<string[]> {
+  const repo = repository(source);
+  if (!repo) return listFiles(source).files.map((f) => f.path);
+  const scratch = openJob();
   try {
-    const out = await git(['ls-files', '-coz', '--exclude-standard'], { cwd: source });
-    const names = [...new Set(out.split('\0').filter(Boolean))];
-    if (names.length) return names;
-  } catch { /* not a repository */ }
-  return listFiles(source).files.map((f) => f.path);
+    const dir = { git: scratch.git, cwd: repo.top };
+    await git(['init', '-q', '--template='], { cwd: scratch.cwd, dir: { git: scratch.git, cwd: scratch.cwd } });
+    const shared = join(repo.git, 'commondir');
+    const rules = join(existsSync(shared) ? absolute(repo.git, readFileSync(shared, 'utf8').trim()) : repo.git, 'info/exclude');
+    const list = (index?: string) => git(['ls-files', '-coz', '--exclude-standard', ...(existsSync(rules) ? [`--exclude-from=${rules}`] : [])], { cwd: source, dir, ...(index ? { index } : {}) });
+    // The index names files that are tracked although a rule ignores them. An index that needs more than itself is left aside.
+    const index = join(repo.git, 'index');
+    const out = existsSync(index) ? await list(index).catch(() => list()) : await list();
+    return [...new Set(out.split('\0').filter(Boolean))];
+  } finally { closeJob(scratch.root); }
 }
 
 /** Copies a project without links, secrets, tool settings and very large files. The original is only read. */
@@ -79,7 +105,7 @@ export async function copyProject(source: string, target: string): Promise<Copie
   for (const path of await projectFiles(source)) {
     const parts = path.split('/');
     if (path.startsWith('/') || parts.some((p) => p === '..' || p === '.git' || p === '')) { skip(path); continue; }
-    if (parts.some((p) => TOOL_FILES.includes(p)) || SECRET_NAME.test(parts.at(-1)!)) { skip(path); continue; }
+    if (parts.some((p) => TOOL_FILES.includes(p)) || parts.some((p) => SECRET_DIRS.has(p)) || SECRET_NAME.test(parts.at(-1)!)) { skip(path); continue; }
     const from = join(source, path);
     const stat = lstatSync(from, { throwIfNoEntry: false });
     if (!stat) continue;
@@ -105,9 +131,27 @@ export async function remember(dir: JobDir): Promise<void> {
   await git(['-c', 'user.name=HIVE', '-c', 'user.email=hive@localhost', 'commit', '-q', '--allow-empty', '--no-gpg-sign', '-m', 'start'], { cwd: dir.cwd, dir });
 }
 
+/** Files that HIVE put into the copy. A project may tell Git to track such names, so they are left out by name. */
+const OURS = [...TOOL_FILES, 'node_modules'];
+const NOT_OURS = OURS.flatMap((n) => [`:(exclude,glob)**/${n}`, `:(exclude,glob)**/${n}/**`]);
+
+/** A repository inside the copy has its own configuration, which could start programs. */
+function innerRepository(root: string, dir = ''): string | null {
+  for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+    if (e.name.toLowerCase() === '.git') return dir || '.';
+    if (!e.isDirectory() || OURS.includes(e.name)) continue;
+    const found = innerRepository(root, join(dir, e.name));
+    if (found) return found;
+  }
+  return null;
+}
+
 /** Describes what a tool changed in the copy. Refuses changes that a patch should never carry. */
 export async function takePatch(dir: JobDir): Promise<Patch> {
-  await git(['add', '-A', '.'], { cwd: dir.cwd, dir });
+  const inner = innerRepository(dir.cwd);
+  if (inner) throw new HiveError('forbidden', `The change adds a link or another repository (${inner}). HIVE does not accept that.`);
+  await git(['add', '-A', '--', '.', ...NOT_OURS], { cwd: dir.cwd, dir });
+  const ignored = (await git(['ls-files', '-oiz', '--directory', '--exclude-standard'], { cwd: dir.cwd, dir })).split('\0').filter((p) => p && !p.split('/').some((part) => OURS.includes(part)));
   const raw = (await git(['diff', '--cached', '--raw', '-z', '--no-renames', 'HEAD'], { cwd: dir.cwd, dir })).split('\0');
   const changes: Change[] = [];
   for (let i = 0; i + 1 < raw.length; i += 2) {
@@ -130,7 +174,7 @@ export async function takePatch(dir: JobDir): Promise<Patch> {
     writeFileSync(join(dir.git, 'info/attributes'), `${PLAIN} !diff\n`);
   }
   if (Buffer.byteLength(text) > MAX_PATCH) throw new HiveError('limit_exceeded', 'The change is larger than 900 KB. Ask for a smaller one.');
-  return { text, changes };
+  return { text, changes, ignored: ignored.slice(0, 30) };
 }
 
 /** Applies a patch to the copy, completely or not at all. */
@@ -147,11 +191,6 @@ export function linkPackages(source: string, dir: JobDir): string | null {
   if (!lstatSync(from, { throwIfNoEntry: false })?.isDirectory() || existsSync(join(dir.cwd, 'node_modules'))) return null;
   symlinkSync(from, join(dir.cwd, 'node_modules'));
   return from;
-}
-
-/** The place of a project inside its repository, for the command that applies a patch. */
-export async function repositoryPrefix(source: string): Promise<string | null> {
-  try { return (await git(['rev-parse', '--show-prefix'], { cwd: source })).trim().replace(/\/$/, ''); } catch { return null; }
 }
 
 /** Splits a command into its words. Quotes group words. Nothing is expanded and no shell is involved. */
