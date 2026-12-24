@@ -28,7 +28,7 @@ The owner named 26 criteria. Each one has its evidence here, and what is missing
 | 20 | The local tests pass | met | `npm run check`, `npm run test:tools` |
 | 21 | Ready for the public | prepared | README, contributing, security, conduct, templates. The owner decides |
 | 22 | License prepared | prepared | [Proposal](license-proposal.md). Not in force |
-| 23 | Website | met, on this computer | [The website](../website.md), `test/e2e/site.test.ts`. Not published |
+| 23 | Website | met | [Public](https://sparshsunilnaik.github.io/HIVE/). `test/e2e/site.test.ts` passed on the published copy in four browsers. [How it is made](../website.md) |
 | 24 | No sensitive data | met, with a remark | Search of all commits, texts and pictures. The history names the author's e-mail address, as Git always does |
 | 25 | No GitHub Actions runs | met | 0 runs, 0 workflows, Actions turned off |
 | 26 | No paid use | met | All model answers came from scripts or from `qwen3:4b` on this computer |

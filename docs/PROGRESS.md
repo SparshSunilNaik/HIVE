@@ -1,6 +1,6 @@
 # Progress and decisions
 
-State: 1.0.0-rc.1, release candidate. Not tagged, not released, and later than the last push.
+State: 1.0.0-rc.1, release candidate. Pushed to GitHub, not tagged and not released.
 
 ## Done since 0.9.0-rc.1
 
@@ -10,7 +10,7 @@ State: 1.0.0-rc.1, release candidate. Not tagged, not released, and later than t
 - Two more kinds of missions (change and review a project), two more experiments, reasons for each suggested strategy
 - Coding tools and requests of programs in the page, and little helpers in the village
 - Updates that save the data first, tested with data of 0.9.0-rc.1
-- A public website, tested in four browsers. [Not published](website.md)
+- A public website, tested in four browsers. [Published](https://sparshsunilnaik.github.io/HIVE/) with the owner's permission. [How](website.md)
 - Documents for contributors, and a [license proposal](release/license-proposal.md)
 
 ## Decisions
@@ -30,10 +30,9 @@ State: 1.0.0-rc.1, release candidate. Not tagged, not released, and later than t
 
 ## GitHub Actions
 
-No run is authorised, and there are no workflows. On first inspection the repository had Actions enabled for all actions, with 0 runs. Actions was then turned off for this repository, before the first push. To return to the earlier state: Settings, Actions, General, "Allow all actions".
+The owner allows only runs that publish the website, if they are free. None was needed so far, and there are no workflows. On first inspection the repository had Actions enabled for all actions, with 0 runs. Actions was then turned off for this repository, before the first push. To return to the earlier state: Settings, Actions, General, "Allow all actions".
 
 ## Waiting for the owner
 
-- Whether the repository stays public. It was changed to public on 24 December 2026, before this version was ready.
-- The license, the publication of the website (which needs an Actions run by GitHub), and the release of 1.0.0.
+- The license and the release of 1.0.0.
 - Tests of the coding tools with their own accounts.

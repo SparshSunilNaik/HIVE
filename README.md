@@ -4,6 +4,8 @@
 
 Meet a little colony of AI agents working together to solve big problems. You give it one objective. It becomes a plan of small tasks, and agents carry them out, pass on the results and check each other. You watch it happen in a pixel-art village in your browser.
 
+**[Visit the village](https://sparshsunilnaik.github.io/HIVE/)** and watch a recorded mission, without installing anything.
+
 ![The colony during a mission](docs/images/03-active-mission.jpg)
 
 HIVE runs on your computer. It needs no account, no cloud service and no API key. This is release candidate 1.0.0-rc.1. It is young software, so please read [what it cannot do yet](docs/limitations.md).
@@ -87,7 +89,7 @@ Agents at work, letters, clocks and check marks come from recorded events. Strol
 - [Known limitations](docs/limitations.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Tests](docs/testing.md)
-- [The website](docs/website.md)
+- [How the website is made](docs/website.md)
 - [What is new](docs/release/1.0.0-rc.1.md)
 - [The owner's criteria, with evidence](docs/release/acceptance.md)
 - [Faults found and fixed](docs/release/findings.md)

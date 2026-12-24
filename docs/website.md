@@ -28,18 +28,18 @@ The page says that the festival is scripted, which small model was used, and whe
 
 ## Publishing
 
-**The page is not published. This is a decision for the owner.** GitHub Pages can serve it in two ways, and both start a run of GitHub Actions:
+The page is at https://sparshsunilnaik.github.io/HIVE/. It was published on 24 December 2026, from the branch `gh-pages`, which holds only the built files. GitHub Pages is set to "Deploy from a branch", `gh-pages`, `/ (root)`.
 
-1. A workflow of your own that uploads `site/dist`.
-2. "Deploy from a branch". GitHub then starts its own workflow, "pages build and deployment", for every change. The file `.nojekyll` only skips Jekyll, not the run.
-
-This project was built under the rule that no Actions run may happen, so neither was set up. For a public repository, runs on GitHub's standard machines are free of charge, but they are still runs. Once the owner allows them, the second way needs no workflow file:
+To publish a new version, build it, test it, and commit the result to that branch:
 
 ```sh
 npm run build:site
-git worktree add --orphan -b gh-pages ../hive-pages
+git fetch origin gh-pages
+git worktree add -B gh-pages ../hive-pages origin/gh-pages
 cp -R site/dist/. ../hive-pages/
 cd ../hive-pages && git add -A && git commit -m "Publish the website" && git push origin gh-pages
 ```
 
-Then choose Settings, Pages, "Deploy from a branch", `gh-pages`, `/ (root)` on GitHub. The page appears at https://sparshsunilnaik.github.io/HIVE/.
+Then test the published copy: `HIVE_SITE=https://sparshsunilnaik.github.io/HIVE/ node --test test/e2e/site.test.ts`. Browsers may show the old page for ten minutes.
+
+**GitHub Actions:** the documents of GitHub say that every publication uses one run of its own workflow, and that such runs are free for a public repository. Here Actions is turned off, there is no workflow file, and the first publication worked without any run. Should GitHub ever refuse, the owner decides whether to turn Actions on.
