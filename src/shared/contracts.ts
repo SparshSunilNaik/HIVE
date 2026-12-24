@@ -1,6 +1,6 @@
 /** Data contracts shared by the server and the browser. Types and constants only: no behaviour. */
 
-export const VERSION = '0.9.0-rc.1';
+export const VERSION = '1.0.0-rc.1';
 
 export type RoleId =
   | 'coordinator' | 'planner' | 'researcher' | 'analyst' | 'developer'

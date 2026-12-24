@@ -1,6 +1,6 @@
 {
   "name": "hive",
-  "version": "0.9.0-rc.1",
+  "version": "1.0.0-rc.1",
   "private": true,
   "description": "HIVE: an adorable colony of intelligent agents. Local-first multi-agent orchestration.",
   "license": "UNLICENSED",
@@ -9,7 +9,7 @@
     "node": ">=22.18"
   },
   "bin": {
-    "hive": "src/cli.ts"
+    "hive": "hive"
   },
   "scripts": {
     "start": "node src/cli.ts start",

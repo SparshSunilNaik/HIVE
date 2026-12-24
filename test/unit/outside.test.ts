@@ -4,7 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { DEFAULT_SETTINGS } from '../../src/shared/contracts.ts';
+import { DEFAULT_SETTINGS, VERSION } from '../../src/shared/contracts.ts';
 import { clientGuide } from '../../src/clients.ts';
 import { MCP_TOOLS } from '../../src/mcp.ts';
 import { advise } from '../../src/server/advise.ts';
@@ -236,6 +236,11 @@ describe('the command line', { concurrency: 4 }, () => {
     spawnSync('ln', ['-s', join(import.meta.dirname, '../../hive'), join(dir, 'link')]);
     assert.match(spawnSync(join(dir, 'link'), ['--version'], { encoding: 'utf8' }).stdout, /^\d+\.\d+\.\d+/);
   });
+});
+
+test('the version is the same everywhere', () => {
+  const json = (f: string) => JSON.parse(readFileSync(join(import.meta.dirname, '../..', f), 'utf8'));
+  assert.deepEqual([json('package.json').version, json('package-lock.json').version], [VERSION, VERSION]);
 });
 
 test('the setup texts name real files and change nothing', () => {
