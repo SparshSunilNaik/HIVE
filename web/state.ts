@@ -38,6 +38,7 @@ export function apply(w: World, e: HiveEvent): void {
     if (e.type === 'mission.started') m.startedAt = e.at;
     if (e.type === 'mission.completed') { m.outcome = e.data.outcome; m.finishedAt = e.at; }
     if (e.type === 'mission.failed') { m.error = e.data.error; m.finishedAt = e.at; }
+    if (e.type === 'mission.cancelled') m.finishedAt = e.at;
     if (e.type === 'mission.paused') m.error = e.data.reason;
     if (e.type === 'mission.resumed') m.error = null;
   }
@@ -61,7 +62,15 @@ export function apply(w: World, e: HiveEvent): void {
   if (next === 'running') { t.startedAt = e.at; t.error = null; }
   else if (t.agentId && w.work.get(t.agentId) === t.id) w.work.delete(t.agentId);
   if (e.data.reason) t.error = e.data.reason;
+  if (e.type === 'task.retry' || e.type === 'task.failed') { const a = w.agents.get(e.agentId ?? ''); if (a) a.failed++; }
   if (e.type === 'task.succeeded') { t.error = null; const a = w.agents.get(t.agentId!); if (a) a.completed++; }
+}
+
+/** Forgets the tasks of missions that ended, except the latest one. The mission page loads them again when it needs them. */
+export function forget(w: World): void {
+  const ended = [...w.missions.values()].filter((m) => ['completed', 'failed', 'cancelled'].includes(m.state)).sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
+  const old = new Set(ended.slice(1).map((m) => m.id));
+  for (const t of w.tasks.values()) if (old.has(t.missionId)) w.tasks.delete(t.id);
 }
 
 export interface Progress { total: number; done: number; failed: number; running: number; waiting: number }

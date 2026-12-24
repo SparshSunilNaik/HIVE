@@ -505,10 +505,6 @@ export class Engine {
         this.store.addUsage(m.id, { activeMs: Math.max(0, last - m.running_since) });
         this.store.patchMission(m.id, { running_since: null });
       }
-      for (const m of this.db.all("SELECT id FROM missions WHERE state = 'planning'")) {
-        this.store.patchMission(m.id, { state: 'failed', error: 'HIVE stopped while the plan was being drafted. Create the mission again.', finished_at: Date.now() });
-        this.db.event('mission.failed', { mission: m.id }, { error: 'HIVE stopped while the plan was being drafted.' });
-      }
       for (const { row } of lost) this.retryOrFail(row, new HiveError('worker_crashed', 'HIVE stopped while this ran.'), 0);
       if (lost.length || waiting) this.db.event('system.recovered', {}, { interrupted: lost.length, waiting });
     });
@@ -1077,7 +1073,8 @@ export class Engine {
       if (this.store.missionRow(id).state === 'planning') this.attachPlan(id, plan, request);
     } catch (error) {
       const failure = controller.signal.aborted ? abortReason(controller.signal) : asHiveError(error);
-      if (this.db.get("SELECT 1 FROM missions WHERE id = ? AND state = 'planning'", id)) {
+      // A plan that was stopped from outside is drafted again later.
+      if (!this.stopping && !this.halted && this.db.get("SELECT 1 FROM missions WHERE id = ? AND state = 'planning'", id)) {
         this.db.tx(() => {
           this.store.patchMission(id, { state: 'failed', error: failure.message, finished_at: Date.now() });
           this.db.event('mission.failed', { mission: id }, { error: failure.message });
@@ -1090,7 +1087,7 @@ export class Engine {
       // Looked up again: a new name or role replaces the objects of all residents.
       const planner = agentId ? this.residents.get(agentId) : null;
       if (planner) planner.busy = false;
-      this.db.event('plan.ended', { mission: id, agent: agentId });
+      if (this.db.get('SELECT 1 FROM missions WHERE id = ?', id)) this.db.event('plan.ended', { mission: id, agent: agentId });
       if (!this.running.size && !this.planning.size) this.quiet();
       this.pump();
     }

@@ -1,14 +1,18 @@
 // Faults found by the audit of 0.9.0-rc.1. Each test failed on that version.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
-import type { CreateMission } from '../../src/shared/contracts.ts';
+import type { CreateMission, Mission, Task } from '../../src/shared/contracts.ts';
 import type { Engine } from '../../src/server/engine.ts';
 import { calculate } from '../../src/tools/calc.ts';
 import { TOOLS } from '../../src/tools/registry.ts';
 import { Governor } from '../../src/server/governor.ts';
 import { plannedWork, type PlanRequest } from '../../src/server/plans.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/contracts.ts';
-import { fileTask, launch, modelTask, setup, simTask, until } from './helpers.ts';
+import { serve } from '../../src/server/http.ts';
+import { apply, forget, worldFrom } from '../../web/state.ts';
+import { fileTask, launch, modelTask, setup, simTask, tempDir, until } from './helpers.ts';
 
 const J = JSON.stringify;
 const LONG = J({ text: 'A result that is long enough to satisfy the eighty character minimum that the write task has, surely.' });
@@ -209,4 +213,79 @@ test('specialists stay when the colony shrinks', (t) => {
   engine.saveSettings({ ...engine.settings, colonySize: 30 });
   assert.equal(engine.store.agents().length, 30);
   assert.equal(engine.store.agents().filter((a) => a.customRole).length, 3);
+});
+
+test('a plan whose drafting was interrupted by a stop is drafted again', async (t) => {
+  const path = `${tempDir(t)}/hive.db`;
+  const plan = J({ tasks: [{ id: 'a', title: 'Examine it', role: 'analyst', instructions: 'Examine the objective.', depends_on: [] }] });
+  const ask: CreateMission = { objective: 'Design something with several careful steps.', strategy: 'planner_executor_verifier' };
+  const first = setup(t, { path, reply: () => ({ text: plan, delayMs: 5000 }) });
+  const m = await first.engine.create(ask);
+  await until(() => first.provider.calls.length === 1);
+  await first.close();
+  const second = setup(t, { path, reply: (_r, n) => ({ text: plan, delayMs: n === 1 ? 5000 : 0 }) });
+  await until(() => second.provider.calls.length === 1);
+  second.engine.emergencyStop();
+  await until(() => second.engine.runtime().activeModel === 0);
+  assert.equal(second.engine.store.mission(m.id).state, 'planning');
+  second.engine.clearEmergency();
+  await until(() => second.engine.store.mission(m.id).state === 'planned');
+  assert.match(second.engine.store.mission(m.id).planNote!, /Drafted by/);
+});
+
+test('deleting a mission while its plan is drafted leaves nothing behind', async (t) => {
+  const { engine, db, provider } = setup(t, { reply: () => ({ text: '{}', delayMs: 5000 }) });
+  const m = await engine.create({ objective: 'Design something with several careful steps.', strategy: 'planner_executor_verifier' });
+  await until(() => provider.calls.length === 1);
+  engine.cancel(m.id);
+  engine.remove(m.id);
+  await until(() => engine.runtime().activeModel === 0);
+  assert.equal(db.get('SELECT count(*) AS n FROM events WHERE mission_id = ?', m.id)!.n, 0);
+});
+
+test('the event stream catches up completely after a long absence', async (t) => {
+  const { engine, db } = setup(t);
+  const server = await serve(engine, { port: 0, key: 'k', webDir: '/nonexistent', dataDir: '/nonexistent', instance: 'i' });
+  t.after(() => server.close());
+  const first = db.lastSeq() + 1;
+  db.tx(() => { for (let i = 0; i < 12_000; i++) db.event('test.tick', {}, { i }); });
+  const last = db.lastSeq();
+  const response = await fetch(`http://127.0.0.1:${server.port}/api/stream?after=${first - 1}`, { headers: { authorization: 'Bearer k' } });
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const seen: number[] = [];
+  let buffer = '';
+  while (seen.at(-1) !== last) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    const lines = buffer.split('\n');
+    buffer = lines.pop()!;
+    for (const l of lines) for (const e of JSON.parse(l).events ?? []) seen.push(e.seq);
+  }
+  await reader.cancel();
+  assert.deepEqual(seen, Array.from({ length: last - first + 1 }, (_, i) => first + i));
+});
+
+test('"stop" also ends a HIVE that is too busy to answer', async (t) => {
+  const env = { ...process.env, HIVE_DATA: tempDir(t), HIVE_PORT: '0' };
+  const cli = (...args: string[]) => spawn(process.execPath, ['src/cli.ts', ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = cli('run', '--no-build');
+  t.after(() => { server.kill('SIGCONT'); server.kill('SIGKILL'); });
+  await once(server.stdout, 'data');
+  await new Promise((r) => setTimeout(r, 100));
+  server.kill('SIGSTOP');
+  setTimeout(() => server.kill('SIGCONT'), 2500);
+  const stop = cli('stop');
+  let said = '';
+  stop.stdout.on('data', (d) => { said += d; });
+  await Promise.all([once(stop, 'exit'), once(server, 'exit')]);
+  assert.match(said, /has stopped/);
+});
+
+test('the page counts failures and forgets the tasks of old missions', () => {
+  const w = worldFrom({ agents: [{ id: 'a1', name: 'A', role: 'analyst', customRole: null, seed: 1, completed: 0, failed: 0 }], missions: [{ id: 'm1', state: 'completed', finishedAt: 1 }, { id: 'm2', state: 'completed', finishedAt: 2 }, { id: 'm3', state: 'running', finishedAt: null }] as Mission[], tasks: ['m1', 'm2', 'm3'].map((m) => ({ id: `t-${m}`, missionId: m, state: 'running', agentId: null }) as unknown as Task) });
+  apply(w, { seq: 1, at: 1, type: 'task.retry', missionId: 'm3', taskId: 't-m3', agentId: 'a1', data: { reason: 'x' } });
+  assert.equal(w.agents.get('a1')!.failed, 1);
+  forget(w);
+  assert.deepEqual([...w.tasks.keys()], ['t-m2', 't-m3']);
 });

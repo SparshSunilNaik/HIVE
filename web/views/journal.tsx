@@ -25,7 +25,7 @@ function Log() {
   const query = `?${new URLSearchParams({ ...(kind ? { type: kind } : {}), ...(mission ? { mission } : {}), ...(agent ? { agent } : {}) })}`;
   const load = (before?: number) => attempt(() => get<{ events: HiveEvent[]; titles: Record<string, string> }>(`/journal${query}${before ? `&before=${before}` : ''}`)).then((v) => { if (!v) return; setEvents((old) => (before ? [...old, ...v.events] : v.events)); setTitles((old) => ({ ...old, ...v.titles })); setMore(v.events.length === 120); });
   useEffect(() => { void load(); }, [query]);
-  useEffect(() => watch((fresh) => { if (!fresh) return; const fit = fresh.filter((e) => (!kind || e.type.startsWith(`${kind}.`)) && (!mission || e.missionId === mission) && (!agent || e.agentId === agent)); if (fit.length) setEvents((old) => { const top = old[0]?.seq ?? 0; return [...fit.filter((e) => e.seq > top).reverse(), ...old]; }); }), [query]);
+  useEffect(() => watch((fresh) => { if (!fresh) { void load(); return; } const fit = fresh.filter((e) => (!kind || e.type.startsWith(`${kind}.`)) && (!mission || e.missionId === mission) && (!agent || e.agentId === agent)); if (fit.length) setEvents((old) => { const top = old[0]?.seq ?? 0; const all = [...fit.filter((e) => e.seq > top).reverse(), ...old]; if (all.length <= Math.max(old.length, 1200)) return all; setMore(true); return all.slice(0, Math.max(old.length, 1200)); }); }), [query]);
   const agents = [...store.world.agents.values()].sort((a, b) => a.name.localeCompare(b.name));
   let day = '';
   return <>

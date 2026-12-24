@@ -95,7 +95,9 @@ const commands: Record<string, () => Promise<void>> = {
     fail(`HIVE did not start. The last lines of ${logFile}:\n${readFileSync(logFile, 'utf8').trim().split('\n').slice(-6).join('\n')}`);
   },
   async stop() {
-    const lock = await running();
+    // A busy HIVE may answer too late. It still has to stop.
+    const known = readLock();
+    const lock = await running() ?? (known && isHive(known.pid) ? known : null);
     if (!lock) return say('HIVE is not running.');
     process.kill(lock.pid, 'SIGTERM');
     for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 100)); if (!alive(lock.pid)) return say('HIVE has stopped. Unfinished missions continue at the next start.'); }

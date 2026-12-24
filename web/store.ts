@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from 'preact/hooks';
 import type { Agent, CustomRole, HiveEvent, Mission, MissionDetail, Runtime, Settings, Snapshot } from '../src/shared/contracts.ts';
 import { ApiError, get, post, stream } from './api.ts';
-import { apply, worldFrom, type World } from './state.ts';
+import { apply, forget, worldFrom, type World } from './state.ts';
 
 export type Status = 'connecting' | 'live' | 'offline' | 'locked';
 export interface Toast { id: number; text: string; tone: 'info' | 'good' | 'bad' }
@@ -83,6 +83,7 @@ function take(events: HiveEvent[]): void {
     if (e.type === 'mission.created' && !e.data.experiment && !store.world.missions.has(e.missionId!)) void loadMission(e.missionId!);
     apply(store.world, e);
     if (e.taskId && /^task\.(succeeded|failed|retry|cancelled|interrupted)$/.test(e.type)) store.written.delete(e.taskId);
+    if (e.type === 'mission.started') forget(store.world);
     if (RELOAD.has(e.type)) again = true;
     // Another tab may have changed them. Nobody in the colony has to move for that.
     if (e.type === 'settings.changed') void get<Snapshot>('/snapshot').then((s) => { store.settings = s.settings; changed(); }).catch(() => {});

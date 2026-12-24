@@ -12,7 +12,7 @@ export const STRATEGIES: Record<StrategyId, { label: string; about: string }> = 
   map_reduce: { label: 'Divide and combine', about: 'Parts are handled separately, then combined. Good for long documents.' },
   planner_executor_verifier: { label: 'Plan, do, check', about: 'A model drafts a plan for you to review, and every step is checked.' },
   competing: { label: 'Compete', about: 'Several agents propose an answer, and a critic compares them.' },
-  hierarchical: { label: 'Teams', about: 'Coordinators split large jobs over groups.' },
+  hierarchical: { label: 'Teams', about: 'Readers work in small groups, and each group has a lead who sums up. Good for many documents.' },
 };
 export const OUTCOMES: Record<Outcome, { label: string; about: string; tone: string }> = {
   verified: { label: 'Verified by code', about: 'Code computed the result a second time, or checked it against the rules.', tone: 'good' },

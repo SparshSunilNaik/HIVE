@@ -24,7 +24,7 @@ HIVE shows no time estimate, because it has no honest basis for one.
 | Divide and combine | `map_reduce` | Agents read parts at the same time, code checks every quote, one agent writes | Documents and tables |
 | Plan, do, check | `planner_executor_verifier` | A plan of concrete tasks, each checked | Larger objectives |
 | Compete | `competing` | Independent proposals, then a comparison | Decisions, search problems |
-| Teams | `hierarchical` | Coordinators lead groups of readers | Many documents |
+| Teams | `hierarchical` | Small groups of readers, each with an analyst who sums up | Many documents |
 
 ## While it runs
 

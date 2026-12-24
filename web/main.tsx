@@ -37,7 +37,7 @@ function App() {
       <div class="top-end">
         {r.halted
           ? <Button icon="play" kind="main" onClick={() => attempt(() => post('/emergency-clear'), 'The colony can work again. Paused missions wait for you.')}>Lift emergency stop</Button>
-          : <Button icon="stop" kind="plain" class="halt" title="Emergency stop: halts all work at once" aria-label="Stop all work" disabled={!r.activeWorkers && !r.queued} onClick={() => attempt(() => post('/emergency-stop'), 'Everything was stopped.')}><b>Stop all</b></Button>}
+          : <Button icon="stop" kind="plain" class="halt" title="Emergency stop: halts all work at once" aria-label="Stop all work" disabled={!r.activeWorkers && !r.queued && !r.activeModel} onClick={() => attempt(() => post('/emergency-stop'), 'Everything was stopped.')}><b>Stop all</b></Button>}
         {page !== 'new' && <Link to="/new" kind="main" icon="plus">New mission</Link>}
       </div>
     </header>

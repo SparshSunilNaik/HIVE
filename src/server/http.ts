@@ -1,4 +1,5 @@
 import { timingSafeEqual, createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -187,7 +188,7 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
   };
 
   /** One JSON object per line: events, state of the engine, and live progress that is not journalled. */
-  const stream = (req: IncomingMessage, res: ServerResponse, after: number): void => {
+  const stream = async (req: IncomingMessage, res: ServerResponse, after: number): Promise<void> => {
     if (streams.size >= MAX_STREAMS) throw new HiveError('limit_exceeded', 'Too many HIVE tabs are open. Close one.');
     res.writeHead(200, { ...HEADERS, 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
     streams.add(res);
@@ -195,8 +196,16 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
       if (res.writableLength > 8_000_000) { res.destroy(); return; }
       res.write(`${JSON.stringify(value)}\n`);
     };
-    let pending = db.all('SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT 5000', after).map(eventFromRow);
-    let last = pending.at(-1)?.seq ?? after;
+    // Someone who was away for long gets everything in portions. Nothing is awaited after the last one, so no event can slip through.
+    let last = after;
+    let pending: ReturnType<typeof eventFromRow>[];
+    for (;;) {
+      pending = db.all('SELECT * FROM events WHERE seq > ? ORDER BY seq LIMIT 5000', last).map(eventFromRow);
+      last = pending.at(-1)?.seq ?? last;
+      if (pending.length < 5000) break;
+      if (!res.write(`${JSON.stringify({ events: pending })}\n`)) await Promise.race([once(res, 'drain'), once(res, 'close')]);
+      if (res.destroyed) { streams.delete(res); return; }
+    }
     let timer: NodeJS.Timeout | null = null;
     const flush = () => {
       timer = null;
