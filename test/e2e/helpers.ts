@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
+import type { Browser, BrowserContextOptions, Page } from 'playwright';
+import { launch } from './browsers.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -33,7 +34,7 @@ export async function hive(port: number, settings: object = {}): Promise<Hive> {
   await begin();
   // Whether other programs need the memory now must not decide a test. The waiting itself is tested in test/unit.
   await api('PUT', '/settings', { provider: 'fixture', pauseOnPressure: false, ...settings });
-  const browser = await chromium.launch();
+  const browser = await launch();
   return {
     url, dir, browser, api, get key() { return key; },
     async open({ path = '#/colony', welcomed = true, ...o } = {}) {
