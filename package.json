@@ -21,6 +21,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json && tsc -p test/e2e/tsconfig.json",
     "test": "node --test --test-reporter=dot 'test/unit/*.test.ts'",
     "test:e2e": "npm run -s build && node --test --test-concurrency=3 --test-timeout=60000 'test/e2e/*.test.ts'",
+    "test:tools": "node scripts/test-tools.ts",
     "test:model": "HIVE_REAL_MODEL=1 node --test 'test/model/*.test.ts'",
     "bench": "node scripts/bench.ts",
     "screenshots": "node scripts/screenshots.ts",

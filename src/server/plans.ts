@@ -1,4 +1,4 @@
-import type { CheckSpec, MissionInput, MissionMode, OutputSchemaId, RoleId, StrategyId, TaskSpec } from '../shared/contracts.ts';
+import type { CheckSpec, HarnessId, MissionInput, MissionMode, OutputSchemaId, RoleId, StrategyId, TaskSpec } from '../shared/contracts.ts';
 import { hash32, rng } from '../shared/random.ts';
 import { ROLES } from '../shared/roles.ts';
 import { arithmeticIn } from '../tools/calc.ts';
@@ -18,6 +18,10 @@ export interface PlanRequest {
   template: string | null;
   seed: number;
   gateFinal: boolean;
+  crew?: HarnessId[];
+  reviewer?: HarnessId | 'model' | null;
+  testCommand?: string[] | null;
+  roleTools?: Partial<Record<RoleId, HarnessId>>;
 }
 
 export interface Plan { strategy: StrategyId; mode: MissionMode; tasks: TaskSpec[]; note: string }
@@ -27,6 +31,8 @@ export interface ModelPlan { tasks: { id: string; title: string; role: RoleId; i
 
 const MODEL_TIMEOUT = 240_000;
 const TOOL_TIMEOUT = 60_000;
+/** Replaced by the limit in the settings of the tool. */
+const HARNESS_TIMEOUT = 10 * 60_000;
 
 type Extra = Partial<Omit<TaskSpec, 'key' | 'title' | 'role' | 'executor'>>;
 
@@ -37,6 +43,12 @@ const model = (key: string, title: string, role: RoleId, description: string, de
 const tool = (key: string, title: string, role: RoleId, name: string, args: Record<string, unknown>, dependsOn: string[], extra: Extra = {}): TaskSpec => ({
   key, title, role, description: title, dependsOn, executor: 'tool', tool: { name, args }, output: 'data', expected: 'Structured data',
   checks: [], priority: 5, maxAttempts: 2, timeoutMs: TOOL_TIMEOUT, ...extra,
+});
+const harness = (key: string, title: string, role: RoleId, id: HarnessId, access: 'read' | 'write', description: string, dependsOn: string[], extra: Extra = {}): TaskSpec => ({
+  key, title, role, description, dependsOn, executor: 'harness', harness: { id, access }, output: 'text', expected: 'A result', checks: [], priority: 5, maxAttempts: 2, timeoutMs: HARNESS_TIMEOUT, ...extra,
+});
+const command = (key: string, title: string, words: string[] | null, dependsOn: string[], extra: Extra = {}): TaskSpec => ({
+  key, title, role: 'verifier', description: title, dependsOn, executor: 'command', command: words, output: 'data', expected: 'What happened in a fresh copy', checks: [], priority: 7, maxAttempts: 2, timeoutMs: 10 * 60_000, ...extra,
 });
 const file = (dependsOn: string[]): TaskSpec => ({
   key: 'file', title: 'File the deliverable', role: 'archivist', description: 'Add the record of what was checked, then store the finished document.',
@@ -199,6 +211,65 @@ function folder(request: PlanRequest): TaskSpec[] {
   ];
 }
 
+/** Coding tools change copies of a project. Code tries each change, and picks one. The original is never touched. */
+function change(request: PlanRequest): TaskSpec[] {
+  if (!request.workspace) throw new HiveError('invalid_plan', 'Choose the project folder first.');
+  const crew = request.crew ?? [];
+  if (!crew.length) throw new HiveError('invalid_plan', 'Choose at least one coding tool for this work.');
+  const tests = request.testCommand ?? null;
+  const several = crew.length > 1;
+  const rules = request.acceptance.length ? `\nIt is good when:\n${request.acceptance.map((a) => `- ${a}`).join('\n')}` : '';
+  const tasks: TaskSpec[] = tests ? [command('before', 'Run the tests before any change', tests, [], { optional: true, trial: true, priority: 9 })] : [];
+  const start = tasks.map((t) => t.key);
+  // A single change goes back to its author when the reviewer rejects it. Among several, only the chosen one is reviewed.
+  const review = (dependsOn: string[], verifies: string): TaskSpec => {
+    const about = `Read the change as a careful colleague. Does it reach the objective, and does it break anything? Judge only this change.${rules}`;
+    const extra: Extra = { output: 'critique', expected: 'A verdict with the problems found', checks: [], verifies, priority: 7 };
+    return request.reviewer === 'model' ? model('review', 'Review the change', 'critic', about, dependsOn, extra) : harness('review', 'Review the change', 'critic', request.reviewer!, 'read', about, dependsOn, extra);
+  };
+  crew.forEach((id, i) => {
+    const n = several ? ` ${i + 1}` : '';
+    const reads = !several && request.reviewer ? [review([`propose-1`, 'try-1'], 'propose-1')] : [];
+    tasks.push(
+      harness(`propose-${i + 1}`, `Propose a change${n}`, 'developer', id, 'write', `Change the project so that it reaches the objective.${rules}`, start, { output: 'patch', expected: 'A change to the files, as a patch', optional: several }),
+      command(`try-${i + 1}`, tests ? `Test the change${n}` : `Fit the change${n} to the project`, tests, [`propose-${i + 1}`], { verifies: `propose-${i + 1}`, trial: true, optional: several }), ...reads);
+  });
+  const tries = [...crew.flatMap((_, i) => [`propose-${i + 1}`, `try-${i + 1}`]), ...(!several && request.reviewer ? ['review'] : [])];
+  tasks.push(tool('pick', several ? 'Pick the best change' : 'Accept or reject the change', 'verifier', 'pick_change', { tested: !!tests }, [...start, ...tries], { priority: 8, checks: [{ kind: 'tool_verdict' }] }));
+  const ends = ['pick'];
+  if (request.reviewer) {
+    if (several) tasks.push(review(['pick'], 'pick'));
+    ends.push('review');
+  }
+  tasks.push(tool('write', 'Describe the change', 'synthesizer', 'change_report', {}, [...start, 'pick'], { output: 'text', gate: request.gateFinal, priority: 7 }), file(['write', ...ends]));
+  return tasks;
+}
+
+const LOOK_FOR = [
+  ['wrong behaviour', 'Look for mistakes that make the program do the wrong thing: wrong conditions, missing cases, broken error handling.'],
+  ['security and safety', 'Look for ways in which bad input, wrong permissions or a crash could harm the user or their data.'],
+  ['gaps in the tests and documentation', 'Look for important behaviour without a test, and for documentation that contradicts the code.'],
+] as const;
+
+/** Coding tools read a copy of a project. Code checks every line that they quote. */
+function inspect(request: PlanRequest): TaskSpec[] {
+  if (!request.workspace) throw new HiveError('invalid_plan', 'Choose the project folder first.');
+  const crew = request.crew ?? [];
+  if (!crew.length) throw new HiveError('invalid_plan', 'Choose at least one coding tool for this work.');
+  const keys = LOOK_FOR.map((_, i) => `look-${i + 1}`);
+  return [
+    ...LOOK_FOR.map(([name, about], i) => harness(keys[i]!, `Look for ${name}`, 'researcher', crew[i % crew.length]!, 'read', `Read this project. ${about} Report at most 8 problems, the most important first. Quote one line of the file for each, exactly as it is written. Report only what you have seen in the files.`, [], { output: 'observations', expected: 'Problems with the file and an exact quote', optional: true })),
+    tool('check', 'Look up every quoted line', 'verifier', 'check_observations', {}, keys, { priority: 8, checks: [{ kind: 'tool_verdict' }] }),
+    tool('write', 'Write the report', 'synthesizer', 'project_report', {}, ['check'], { output: 'text', gate: request.gateFinal, priority: 7 }),
+    file(['write', 'check']),
+  ];
+}
+
+/** Hands the tasks of some roles to external tools. They get the same text as the model, and no files. */
+export function assignTools(tasks: TaskSpec[], roles: Partial<Record<RoleId, HarnessId>>): TaskSpec[] {
+  return tasks.map((t) => { const id = t.executor === 'model' ? roles[t.role] : undefined; return id ? { ...t, executor: 'harness', harness: { id, access: 'none' }, maxAttempts: Math.min(2, t.maxAttempts), timeoutMs: HARNESS_TIMEOUT } : t; });
+}
+
 function direct(request: PlanRequest): Plan {
   const expression = arithmeticIn(request.objective);
   const inputs = request.inputs.map((i) => i.name);
@@ -281,7 +352,7 @@ export function rehearse(tasks: TaskSpec[], seed: number): TaskSpec[] {
     if (t.executor === 'system') return t;
     const random = rng(seed ^ hash32(t.key));
     const failures = random() < 0.12 ? (['crash'] as const) : random() < 0.08 ? (['bad_output'] as const) : [];
-    const { tool: _tool, inputs: _inputs, range: _range, ...rest } = t;
+    const { tool: _tool, inputs: _inputs, range: _range, harness: _harness, command: _command, ...rest } = t;
     return {
       ...rest, executor: 'simulated', checks: [], maxAttempts: Math.max(t.maxAttempts, 2), output: t.output === 'text' ? 'text' : 'data',
       sim: { ms: Math.round(1800 + random() * 4200), failures: [...failures], output: `Simulated result of "${t.title}". No model or tool ran.`, ...(['verifier', 'critic'].includes(t.role) ? { verdict: 'pass' as const } : {}) },
@@ -292,9 +363,11 @@ export function rehearse(tasks: TaskSpec[], seed: number): TaskSpec[] {
 /** Whether a model has to draft this plan first. */
 export const needsModelPlan = (r: PlanRequest): boolean => r.strategy === 'planner_executor_verifier' && r.mode === 'live' && !r.template?.startsWith('demo-') && !SPECIAL[r.template ?? ''];
 
-const SPECIAL: Record<string, { strategy: StrategyId; note: string; build: (r: PlanRequest) => TaskSpec[] }> = {
+const SPECIAL: Record<string, { strategy: StrategyId; note: string; live?: true; build: (r: PlanRequest) => TaskSpec[] }> = {
   table: { strategy: 'map_reduce', build: table, note: 'Agents measure parts of the table at the same time. A verifier then measures all of it again in another way.' },
   packing: { strategy: 'competing', build: packing, note: 'Several methods compete. A verifier recomputes every solution before it picks a winner.' },
+  change: { strategy: 'competing', live: true, build: change, note: 'Coding tools change private copies of the folder. HIVE tries every change in another fresh copy and picks one. Your folder stays as it is: you decide whether to apply the patch.' },
+  inspect: { strategy: 'map_reduce', live: true, build: inspect, note: 'Coding tools read a private copy of the folder. HIVE looks up every line that they quote before it reaches the report.' },
   folder: { strategy: 'map_reduce', build: folder, note: 'Agents read parts of the folder at the same time. A verifier counts it again in one pass.' },
 };
 
@@ -313,7 +386,7 @@ export function buildPlan(request: PlanRequest, modelPlan: ModelPlan | null = nu
     const tasks = special.build(request);
     return request.mode === 'simulation'
       ? { strategy: special.strategy, mode: 'simulation', tasks: rehearse(tasks, request.seed), note: special.note }
-      : { strategy: special.strategy, mode: 'deterministic', tasks, note: special.note };
+      : { strategy: special.strategy, mode: special.live ? 'live' : 'deterministic', tasks, note: special.note };
   }
   const strategy = request.strategy;
   let plan: Plan;
@@ -330,4 +403,4 @@ export function buildPlan(request: PlanRequest, modelPlan: ModelPlan | null = nu
   return plan;
 }
 
-export const outputLabel: Record<OutputSchemaId, string> = { text: 'Text', findings: 'Findings', critique: 'Review', plan: 'Plan', data: 'Data' };
+export const outputLabel: Record<OutputSchemaId, string> = { text: 'Text', findings: 'Findings', critique: 'Review', plan: 'Plan', data: 'Data', observations: 'Observations', patch: 'Patch' };

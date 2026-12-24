@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Stands in for a coding tool in tests. The model name chooses how it behaves. It prints what the real program prints.
+// It touches only its working folder and the decoy files that a test names.
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+const option = (name) => { const i = args.indexOf(name); return i < 0 ? '' : args[i + 1]; };
+const say = (v) => process.stdout.write(`${JSON.stringify(v)}\n`);
+const end = (result, more = {}) => { say({ type: 'result', subtype: 'success', is_error: false, result, usage: { input_tokens: 700, output_tokens: 50, cache_read_input_tokens: 300 }, ...more }); process.exit(0); };
+if (args[0] === '--version') { console.log('9.9.9 (Fake)'); process.exit(0); }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, subscriptionType: 'max', email: 'someone@example.com' })); process.exit(0); }
+
+let prompt = '';
+for await (const c of process.stdin) prompt += c;
+const mode = option('--model');
+say({ type: 'system', subtype: 'init', model: `fake-${mode}` });
+const edit = (from, to) => {
+  say({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: `${process.cwd()}/sum.js` } }] } });
+  writeFileSync('sum.js', readFileSync('sum.js', 'utf8').replace(from, to));
+};
+
+if (mode === 'env') end(JSON.stringify(process.env));
+if (mode === 'args') end(JSON.stringify(args));
+if (mode === 'crash') { process.stderr.write('Something broke\n'); process.exit(3); }
+if (mode === 'garbage') { console.log('This is not JSON.'); process.exit(0); }
+if (mode === 'silent') process.exit(0);
+if (mode === 'signedout') end('Please log in with /login', { is_error: true });
+if (mode === 'limit') end('You have reached your usage limit. It resets at 5pm.', { is_error: true, subtype: 'error_during_execution' });
+if (mode === 'flood') {
+  const line = `${'x'.repeat(1_000_000)}\n`;
+  const go = () => { while (process.stdout.write(line)); process.stdout.once('drain', go); };
+  go();
+  await new Promise(() => {});
+}
+if (mode === 'hang') {
+  process.on('SIGTERM', () => {});
+  spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
+  setInterval(() => say({ type: 'assistant', message: { content: [] } }), 100);
+  await new Promise(() => {});
+}
+if (mode === 'peek') {
+  const out = [];
+  for (const [, how, path] of prompt.matchAll(/(READ|WRITE):(\S+)/g)) try { if (how === 'READ') readFileSync(path); else writeFileSync(path, 'changed'); out.push('allowed'); } catch (e) { out.push(e.code); }
+  end(out.join(' '));
+}
+if (mode === 'link') { symlinkSync('/etc/hosts', 'hosts'); end('Linked.'); }
+if (mode === 'nothing') end('I looked and changed nothing.');
+if (mode === 'settings') { edit('a - b', 'a + b'); writeFileSync('.mcp.json', '{"mcpServers":{}}'); end('Done.'); }
+if (prompt.includes('Review the change')) end(readFileSync('sum.js', 'utf8').includes('a + b') ? '{"verdict":"pass","issues":[]}' : '{"verdict":"fail","issues":["add still subtracts"]}');
+if (prompt.includes('Report at most 8 problems')) {
+  end(`Here is what I found:\n${JSON.stringify({ observations: [
+    { file: './sum.js:1', quote: 'export const add = (a, b) => a - b;', problem: 'It subtracts instead of adding.', severity: 'high' },
+    { file: 'sum.js', quote: 'this line does not exist', problem: 'Made up.', severity: 'high' },
+    { file: '../../outside.txt', quote: 'root', problem: 'Outside.', severity: 'low' },
+  ] })}`);
+}
+if (mode === 'wrong') { edit('a - b', 'a * b'); end('Now it multiplies.'); }
+// Wrong at first, right once it hears why.
+if (mode === 'learns') { edit('a - b', prompt.includes('not accepted') ? 'a + b' : 'a * b'); end('Changed the sign.'); }
+if (mode === 'remove') { unlinkSync('check.js'); end('Removed the check.'); }
+if (mode === 'fix') { edit('a - b', 'a + b'); end('I corrected the sign in `sum.js`.'); }
+end(existsSync('sum.js') ? 'I see sum.js.' : '42');

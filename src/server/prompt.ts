@@ -8,6 +8,8 @@ const FORMAT: Record<string, string> = {
   text: 'Answer with JSON: {"text": "<your result in Markdown>", "open_questions": ["<anything you could not settle>"]}.',
   findings: 'Answer with JSON: {"findings": [{"claim": "<one fact in your own words>", "quote": "<exact words copied from the text>"}]}.',
   critique: 'Answer with JSON: {"verdict": "pass" | "fail" | "uncertain", "issues": ["<one specific problem>"]}. Use "fail" only for a problem that makes the result wrong or incomplete.',
+  observations: 'Answer with JSON only: {"observations": [{"file": "<path from the project folder>", "quote": "<one line copied exactly from that file>", "problem": "<what is wrong and why it matters>", "severity": "high" | "medium" | "low"}]}. An empty list is a good answer when you find nothing.',
+  patch: 'Change the files in the working folder directly. Make the smallest change that does the job, and keep the style of the project. Do not add notes or summaries as files. When you are done, answer in a few plain sentences: what you changed and why.',
   plan: 'Answer with JSON: {"tasks": [{"id": "<short-id>", "title": "...", "role": "researcher" | "analyst" | "developer", "instructions": "...", "depends_on": ["<id>"]}]}.',
 };
 
@@ -16,7 +18,7 @@ const FORMAT: Record<string, string> = {
  * That lowers the chance that text in a document steers the model. The real protection is that a model's answer
  * can only become an artifact: it cannot call tools, start tasks or change permissions.
  */
-export function buildPrompt(mission: Pick<Mission, 'objective' | 'constraints'>, task: Pick<TaskSpec, 'role' | 'title' | 'description' | 'output'>, parts: ContextPart[], feedback: string | null, custom: CustomRole | null): { system: string; prompt: string; truncated: string[] } {
+export function buildPrompt(mission: Pick<Mission, 'objective' | 'constraints'>, task: Pick<TaskSpec, 'role' | 'title' | 'description' | 'output'>, parts: ContextPart[], feedback: string | null, custom: CustomRole | null, external = false): { system: string; prompt: string; truncated: string[] } {
   const role = ROLES[task.role];
   const tag = `data-${randomBytes(4).toString('hex')}`;
   const truncated: string[] = [];
@@ -38,7 +40,7 @@ export function buildPrompt(mission: Pick<Mission, 'objective' | 'constraints'>,
     `Your task: ${task.title}\n${task.description}`,
     ...blocks,
     feedback ? `Your previous attempt was not accepted: ${feedback}\nCorrect this.` : '',
-    FORMAT[task.output] ?? '',
+    external && task.output === 'text' ? 'Answer with your result in Markdown and nothing else.' : FORMAT[task.output] ?? '',
   ].filter(Boolean).join('\n\n');
   return { system, prompt, truncated };
 }

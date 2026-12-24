@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { PermissionScope, Settings, TaskSpec } from '../shared/contracts.ts';
-import { LIMITS } from '../shared/contracts.ts';
+import type { Mission, PermissionScope, Settings, TaskSpec } from '../shared/contracts.ts';
+import { HARNESS_IDS, LIMITS } from '../shared/contracts.ts';
 import { ROLES } from '../shared/roles.ts';
 import { TOOLS } from '../tools/registry.ts';
 import { HiveError } from './errors.ts';
@@ -49,7 +49,7 @@ export function validatePlan(tasks: TaskSpec[], maxTasks: number = LIMITS.tasksP
     const role = ROLES[task.role];
     if (!role) throw new HiveError('invalid_plan', `Task "${task.key}" has an unknown role.`);
     if (task.role === 'courier') throw new HiveError('invalid_plan', 'Couriers deliver messages. They cannot own a task.');
-    if (task.executor === 'model' && role.model === 'never') throw new HiveError('invalid_plan', `${role.plural} do not use a model.`);
+    if ((task.executor === 'model' || task.executor === 'harness') && role.model === 'never') throw new HiveError('invalid_plan', `${role.plural} do not use a model.`);
     if (task.maxAttempts < 1 || task.maxAttempts > 5) throw new HiveError('invalid_plan', `Task "${task.key}" must allow 1 to 5 attempts.`);
     if (!(task.timeoutMs >= 100 && task.timeoutMs <= 30 * 60_000)) throw new HiveError('invalid_plan', `Task "${task.key}" has an invalid time limit.`);
     if (new Set(task.dependsOn).size !== task.dependsOn.length) throw new HiveError('invalid_plan', `Task "${task.key}" lists a dependency twice.`);
@@ -66,6 +66,11 @@ export function validatePlan(tasks: TaskSpec[], maxTasks: number = LIMITS.tasksP
     } else if (task.tool) {
       throw new HiveError('invalid_plan', `Task "${task.key}" names a tool but does not run one.`);
     }
+    if (task.executor === 'harness') {
+      if (!task.harness || !HARNESS_IDS.includes(task.harness.id)) throw new HiveError('invalid_plan', `Task "${task.key}" asks for an external tool that HIVE does not know.`);
+      if ((task.output === 'patch') !== (task.harness.access === 'write')) throw new HiveError('invalid_plan', `Task "${task.key}" must return a patch exactly when it may change files.`);
+    } else if (task.harness) throw new HiveError('invalid_plan', `Task "${task.key}" names an external tool but does not run one.`);
+    if (task.command && (task.executor !== 'command' || !task.command.length)) throw new HiveError('invalid_plan', `Task "${task.key}" has a command that it cannot run.`);
     if (task.executor === 'simulated' && !task.sim) throw new HiveError('invalid_plan', `Task "${task.key}" has no simulation script.`);
     const allowed = new Set(role.scopes);
     for (const scope of taskScopes(task, 'model.local')) {
@@ -76,10 +81,12 @@ export function validatePlan(tasks: TaskSpec[], maxTasks: number = LIMITS.tasksP
 }
 
 /** The scopes one task needs. Computed from the plan, never taken from model output. */
-export function taskScopes(task: Pick<TaskSpec, 'executor' | 'tool' | 'inputs'>, modelScope: 'model.local' | 'model.remote'): PermissionScope[] {
+export function taskScopes(task: Pick<TaskSpec, 'executor' | 'tool' | 'inputs' | 'harness' | 'command'>, modelScope: 'model.local' | 'model.remote'): PermissionScope[] {
   const scopes = new Set<PermissionScope>();
   if (task.executor === 'model') scopes.add(modelScope);
   if (task.inputs?.length) scopes.add('inputs.read');
+  if (task.executor === 'harness') { scopes.add(`harness.${task.harness!.id}`); if (task.harness!.access !== 'none') scopes.add('workspace.copy'); }
+  if (task.executor === 'command') { scopes.add('workspace.copy'); if (task.command) scopes.add('command.run'); }
   if (task.executor === 'tool') for (const s of TOOLS[task.tool!.name]!.scopes) scopes.add(s);
   return [...scopes];
 }
@@ -105,6 +112,6 @@ export function isLoopbackUrl(url: string): boolean {
 }
 
 /** Identifies exactly what the owner reviewed. A changed plan has another hash. */
-export function planHash(tasks: TaskSpec[], scopes: PermissionScope[], workspace: string | null): string {
-  return createHash('sha256').update(JSON.stringify([tasks, scopes, workspace])).digest('hex').slice(0, 24);
+export function planHash(tasks: TaskSpec[], scopes: PermissionScope[], workspace: string | null, harnesses: Mission['harnesses'] = {}): string {
+  return createHash('sha256').update(JSON.stringify([tasks, scopes, workspace, harnesses])).digest('hex').slice(0, 24);
 }

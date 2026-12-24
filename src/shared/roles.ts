@@ -1,3 +1,4 @@
+import { HARNESS_IDS } from './contracts.ts';
 import type { DepartmentId, OutputSchemaId, PermissionScope, RoleId } from './contracts.ts';
 
 export interface RoleDef {
@@ -20,7 +21,8 @@ export interface RoleDef {
 }
 
 const compute: PermissionScope[] = ['inputs.read', 'compute'];
-const models: PermissionScope[] = ['model.local', 'model.remote'];
+/** Roles that may think may do so with a model or with an external tool. The mission must allow each of them. */
+const models: PermissionScope[] = ['model.local', 'model.remote', ...HARNESS_IDS.map((id) => `harness.${id}` as const)];
 
 export const ROLES: Record<RoleId, RoleDef> = {
   coordinator: {
@@ -39,7 +41,7 @@ export const ROLES: Record<RoleId, RoleDef> = {
   researcher: {
     id: 'researcher', label: 'Researcher', plural: 'Researchers', department: 'library',
     summary: 'Collects evidence from the sources you supplied.',
-    capabilities: ['read supplied documents', 'quote evidence'], scopes: [...models, ...compute, 'workspace.read'], model: 'optional', contextChars: 9000,
+    capabilities: ['read supplied documents', 'quote evidence'], scopes: [...models, ...compute, 'workspace.read', 'workspace.copy'], model: 'optional', contextChars: 9000,
     outputs: ['findings', 'text', 'data'], verification: 'Quotes must appear word for word in the source.', share: 20,
     prompt: 'You collect facts from the material you are given. Never add facts that are not in it. When the material does not answer something, say so.',
   },
@@ -52,22 +54,22 @@ export const ROLES: Record<RoleId, RoleDef> = {
   },
   developer: {
     id: 'developer', label: 'Developer', plural: 'Developers', department: 'workshop',
-    summary: 'Builds technical solutions. Never runs generated code.',
-    capabilities: ['design solutions', 'run built-in solvers'], scopes: [...models, ...compute], model: 'optional', contextChars: 10_000,
+    summary: 'Builds technical solutions, and changes copies of your project.',
+    capabilities: ['design solutions', 'run built-in solvers'], scopes: [...models, ...compute, 'workspace.copy'], model: 'optional', contextChars: 10_000,
     outputs: ['text', 'data'], verification: 'Solutions are checked against the stated constraints.', share: 16,
     prompt: 'You produce concrete, workable solutions and state their limits. Prefer the simplest approach that meets the constraints.',
   },
   critic: {
     id: 'critic', label: 'Critic', plural: 'Critics', department: 'bureau',
     summary: 'Challenges assumptions and looks for weaknesses.',
-    capabilities: ['review work', 'judge criteria'], scopes: models, model: 'optional', contextChars: 10_000,
+    capabilities: ['review work', 'judge criteria'], scopes: [...models, 'workspace.copy'], model: 'optional', contextChars: 10_000,
     outputs: ['critique'], verification: 'A critique is an opinion. It never counts as proof.', share: 8,
     prompt: 'You review work that someone else produced. Look for errors, unsupported statements and missed requirements. Be specific and fair: pass work that meets the requirements.',
   },
   verifier: {
     id: 'verifier', label: 'Verifier', plural: 'Verifiers', department: 'bureau',
     summary: 'Checks results against objective criteria.',
-    capabilities: ['check quotes', 'recompute numbers', 'check constraints'], scopes: [...models, ...compute, 'workspace.read'], model: 'optional', contextChars: 12_000,
+    capabilities: ['check quotes', 'recompute numbers', 'check constraints'], scopes: [...models, ...compute, 'workspace.read', 'workspace.copy', 'command.run'], model: 'optional', contextChars: 12_000,
     outputs: ['critique', 'data'], verification: 'Uses code wherever the check can be computed.', share: 12,
     prompt: 'You check whether a result meets the requirements it was given. Judge only what you can see. When you cannot tell, answer "uncertain".',
   },

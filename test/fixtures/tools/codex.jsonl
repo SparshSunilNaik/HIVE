@@ -1,0 +1,7 @@
+{"type": "thread.started", "thread_id": "01a2a729-a8f5-7711-8961-445939d9640a"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": "Model metadata for `scripted` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type": "turn.started"}
+{"type": "item.started", "item": {"id": "item_1", "type": "command_execution", "command": "/bin/zsh -lc 'cat src/add.js'", "aggregated_output": "", "exit_code": null, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_1", "type": "command_execution", "command": "/bin/zsh -lc 'cat src/add.js'", "aggregated_output": "export function add(a, b) {\n  return a - b;\n}\n", "exit_code": 0, "status": "completed"}}
+{"type": "item.completed", "item": {"id": "item_2", "type": "agent_message", "text": "{\"text\":\"It subtracts instead of adding.\"}"}}
+{"type": "turn.completed", "usage": {"input_tokens": 200, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 40, "reasoning_output_tokens": 0}}

@@ -1,6 +1,7 @@
 import type { PermissionScope, Verdict } from '../shared/contracts.ts';
 import type { Schema } from '../server/schema.ts';
 import { HiveError } from '../server/errors.ts';
+import { parseProposal, parseTrial, type Proposal, type TrialRecord } from '../server/patches.ts';
 import { calculate } from './calc.ts';
 import { merge, parseCsv, profile, toNumber, type ColumnPart } from './csv.ts';
 import { listFiles, readInside } from './files.ts';
@@ -260,6 +261,85 @@ export const TOOLS: Record<string, Tool> = {
       const d = context.results.map((r) => parse<any>(r.content)).find((x) => x.types);
       const types = Object.entries<any>(d.types).sort((a, b) => b[1].lines - a[1].lines).slice(0, 12);
       return { markdown: `## Folder survey\n\n${number(d.files)} files and ${number(d.lines)} lines of text.${d.unread ? ` ${number(d.unread)} files are binary or larger than 1 MB and were only counted.` : ''} Hidden, generated and secret-looking files were left out.\n\n| Part | Files | Lines |\n| --- | ---: | ---: |\n${d.parts.sort((a: any, b: any) => b.lines - a.lines).map((p: any) => `| ${cell(p.name)} | ${number(p.files)} | ${number(p.lines)} |`).join('\n')}\n\n## File types\n\n| Type | Files | Lines |\n| --- | ---: | ---: |\n${types.map(([e, t]) => `| ${cell(e)} | ${number(t.files)} | ${number(t.lines)} |`).join('\n')}\n\n## Longest files\n\n${d.largest.map((l: any) => `- ${cell(l.path)}: ${number(l.lines)} lines`).join('\n') || '- None'}\n\n## Open notes in the code\n\n${d.marks.slice(0, 20).map((m: any) => `- ${cell(m.path)}, line ${m.line}: ${cell(m.text)}`).join('\n') || '- No TODO, FIXME or HACK notes.'}\n` };
+    },
+  },
+
+  pick_change: {
+    summary: 'Compares proposed changes by what happened when they were tried.', scopes: ['compute'],
+    args: { type: 'object', required: ['tested'], properties: { tested: { type: 'boolean' } } },
+    run({ tested }, context) {
+      const tries = context.results.map((r) => parseTrial(r.content)).filter((t): t is TrialRecord => !!t?.proposal);
+      const lines = (p: Proposal) => p.changes.reduce((n, c) => n + c.added + c.removed, 0);
+      const rank = (t: TrialRecord | undefined) => (!t ? 3 : t.passed ? 0 : t.passed === null ? 1 : 2);
+      const all = context.results.flatMap((r) => { const p = parseProposal(r.content); return p ? [{ key: r.key, proposal: p, trial: tries.find((t) => t.proposal === r.key) }] : []; })
+        .sort((a, b) => rank(a.trial) - rank(b.trial) || lines(a.proposal) - lines(b.proposal));
+      const best = all[0];
+      if (!best) return { data: { chosen: null, ranked: [] }, verdict: 'fail', detail: 'No tool produced a change.' };
+      const good = rank(best.trial) < 2;
+      return {
+        data: { chosen: best.key, by: best.proposal.by, tested, passed: best.trial?.passed ?? null, summary: best.proposal.summary, patch: best.proposal.patch, changes: best.proposal.changes, leftOut: best.proposal.leftOut, ranked: all.map((a) => ({ key: a.key, by: a.proposal.by, lines: lines(a.proposal), files: a.proposal.changes.length, passed: a.trial?.passed ?? null, applies: a.trial?.applies ?? false, detail: a.trial?.detail ?? 'It was not tried.' })) },
+        verdict: good ? 'pass' : 'fail',
+        detail: `${all.length > 1 ? `${all.filter((a) => rank(a.trial) < 2).length} of ${all.length} changes ${tested ? 'passed' : 'fit'}. ` : ''}${best.trial?.detail ?? 'The change was not tried.'}`,
+      };
+    },
+  },
+  change_report: {
+    summary: 'Describes the chosen change.', scopes: ['compute'], args: none,
+    run(_args, context) {
+      const pick = context.results.map((r) => { try { return JSON.parse(r.content); } catch { return null; } }).find((v) => v && 'chosen' in v);
+      if (!pick?.chosen) return { markdown: '## No change\n\nNo tool produced a change that HIVE could use. The tasks show what happened.\n' };
+      const before = context.results.map((r) => parseTrial(r.content)).find((t) => t && !t.proposal);
+      const state = (r: any) => (!r.applies ? 'does not fit' : r.passed === null ? 'fits, not tested' : r.passed ? 'tests passed' : 'tests failed');
+      const risky = (pick.changes as Proposal['changes']).filter((c) => /(^|\/)(\.github|\.gitlab-ci\.yml|\.husky|Makefile|package\.json|[^/]*\.(sh|ya?ml))(\/|$)/.test(c.path)).map((c) => c.path);
+      const guards = (pick.changes as Proposal['changes']).filter((c) => /(^|\/)(tests?|spec|__tests__|check)(\/|[._-]|$)|[._-](test|spec)\./i.test(c.path)).map((c) => c.path);
+      return { markdown: [
+        `## The change\n\n${String(pick.summary).trim() || 'The tool gave no summary.'}`,
+        `| File | Change | Added | Removed |\n| --- | --- | ---: | ---: |\n${pick.changes.map((c: any) => `| ${c.path.replace(/[|\r\n`]/g, ' ')} | ${c.status} | ${c.added} | ${c.removed} |`).join('\n')}`,
+        `## Does it work\n\n${before ? `- Before the change: ${before.detail}\n` : ''}- With the change: ${pick.ranked[0].detail}`,
+        risky.length ? `**Look closely:** it touches files that can start programs or set up services: ${risky.join(', ')}.` : '',
+        guards.length ? `**Tests changed:** it changes files that test the project: ${guards.map(cell).join(', ')}. A run that passes says less then.` : '',
+        pick.ranked.length > 1 ? `## All proposals\n\n| Proposal | Made by | Lines | Result |\n| --- | --- | ---: | --- |\n${pick.ranked.map((r: any) => `| ${r.key}${r.key === pick.chosen ? ' (chosen)' : ''} | ${cell(r.by)} | ${r.lines} | ${state(r)} |`).join('\n')}` : '',
+        pick.leftOut?.length ? `HIVE did not show these files to the tools: ${pick.leftOut.slice(0, 12).map(cell).join(', ')}${pick.leftOut.length > 12 ? ' and more' : ''}.` : '',
+        '## Apply it\n\nYour folder is unchanged. Save the patch from this page, read it, then run `git apply` with its file name in the project folder.',
+      ].filter(Boolean).join('\n\n') + '\n' };
+    },
+  },
+  check_observations: {
+    summary: 'Looks up every quoted line in the project.', scopes: ['workspace.read'], args: none,
+    run(_args, context) {
+      const base = root(context);
+      const kept: { id: string; file: string; line: number; quote: string; problem: string; severity: string; by: string[] }[] = [];
+      let rejected = 0;
+      let total = 0;
+      for (const r of context.results) {
+        for (const o of parse<{ observations: { file: string; quote: string; problem: string; severity: string }[] }>(r.content).observations) {
+          total++;
+          const file = o.file.replace(/^\.\//, '').replace(/:\d+(:\d+)?$/, '');
+          const wanted = squash(o.quote);
+          let text: string | null = null;
+          try { text = readInside(base, file); } catch { /* a path outside the folder is wrong as well */ }
+          const line = text === null || wanted.length < 3 ? -1 : text.split('\n').findIndex((l) => squash(l).includes(wanted));
+          if (line < 0) { rejected++; continue; }
+          const same = kept.find((k) => k.file === file && k.line === line + 1);
+          if (same) { if (!same.by.includes(r.title)) same.by.push(r.title); same.problem = `${same.problem} ${o.problem}`.slice(0, 1500); continue; }
+          kept.push({ id: '', file, line: line + 1, quote: o.quote.trim().slice(0, 300), problem: o.problem, severity: o.severity, by: [r.title] });
+        }
+      }
+      const weight = { high: 0, medium: 1, low: 2 } as Record<string, number>;
+      kept.sort((a, b) => weight[a.severity]! - weight[b.severity]! || (a.file < b.file ? -1 : 1));
+      kept.forEach((k, i) => { k.id = `P${i + 1}`; });
+      return {
+        data: { observations: kept, rejected, looked: context.results.length }, verdict: context.results.length && (kept.length || !total) ? 'pass' : 'fail',
+        detail: !context.results.length ? 'No tool finished its reading.' : !total ? 'The tools reported no problems.' : `${total - rejected} of ${total} quoted lines are in the files.${rejected ? ` ${rejected} ${rejected === 1 ? 'was' : 'were'} not found and left out.` : ''}`,
+      };
+    },
+  },
+  project_report: {
+    summary: 'Writes the report about a project.', scopes: ['compute'], args: none,
+    run(_args, context) {
+      const d = parse<{ observations: { id: string; file: string; line: number; quote: string; problem: string; severity: string }[]; rejected: number; looked: number }>(context.results[0]!.content);
+      const list = d.observations.map((o) => `### ${o.id}. ${cell(o.file)}, line ${o.line}\n\nSeverity: ${o.severity}\n\n${o.problem.trim()}\n\n\`\`\`\n${o.quote.replace(/`/g, "'")}\n\`\`\``).join('\n\n');
+      return { markdown: `## What the tools found\n\n${d.observations.length ? `${d.observations.length} observations from ${d.looked} readings. Each quoted line is really in the file. Whether it is a problem is the opinion of a model, so check before you act.\n\n${list}` : 'The tools reported nothing that HIVE could confirm. That does not show that the project has no faults.'}\n` };
     },
   },
 

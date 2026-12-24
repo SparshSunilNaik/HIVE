@@ -4,7 +4,7 @@ import { join, relative, sep } from 'node:path';
 import { HiveError } from '../server/errors.ts';
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'vendor', 'coverage', '__pycache__', 'venv', 'Pods', 'DerivedData']);
-const SECRET_NAME = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|access-key|credentials.*|secrets?(\..*)?|.*\.tfstate.*)$/i;
+export const SECRET_NAME = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|access-key|credentials.*|secrets?(\..*)?|.*\.tfstate.*)$/i;
 const MAX_FILES = 20_000;
 const MAX_FILE_BYTES = 1_000_000;
 

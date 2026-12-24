@@ -22,18 +22,22 @@ export type TaskState =
 export const TERMINAL_TASK: readonly TaskState[] = ['succeeded', 'failed', 'cancelled', 'blocked'];
 
 /** What carries out one task. Only `model` tasks occupy a model slot. */
-export type ExecutorKind = 'model' | 'tool' | 'system' | 'simulated';
+/** `harness`: an external coding tool. `command`: HIVE tries a patch, and runs the test command that the owner typed in. */
+export type ExecutorKind = 'model' | 'tool' | 'system' | 'simulated' | 'harness' | 'command';
+
+export const HARNESS_IDS = ['claude', 'codex', 'pi', 'opencode'] as const;
+export type HarnessId = (typeof HARNESS_IDS)[number];
 
 /** What a mission's result is worth. Never a percentage. */
-export type Outcome = 'verified' | 'evidence_checked' | 'reviewed' | 'unverified' | 'disputed' | 'simulated';
+export type Outcome = 'verified' | 'tested' | 'evidence_checked' | 'reviewed' | 'unverified' | 'disputed' | 'simulated';
 
 export type Verdict = 'pass' | 'fail' | 'uncertain';
 /** `objective`: computed by code against facts. `structure`: shape and size only. `model`: another model's opinion. */
 export type CheckMethod = 'objective' | 'structure' | 'model' | 'simulated';
 
-export type PermissionScope = 'model.local' | 'model.remote' | 'inputs.read' | 'workspace.read' | 'compute';
+export type PermissionScope = 'model.local' | 'model.remote' | 'inputs.read' | 'workspace.read' | 'compute' | `harness.${HarnessId}` | 'workspace.copy' | 'command.run';
 
-export type OutputSchemaId = 'text' | 'findings' | 'critique' | 'plan' | 'data';
+export type OutputSchemaId = 'text' | 'findings' | 'critique' | 'plan' | 'data' | 'observations' | 'patch';
 
 export type CheckSpec =
   | { kind: 'min_chars'; value: number }
@@ -61,6 +65,10 @@ export interface TaskSpec {
   dependsOn: string[];
   executor: ExecutorKind;
   tool?: { name: string; args: Record<string, unknown> };
+  /** For `harness` tasks: which tool, and what it may do in its copy of the folder. */
+  harness?: { id: HarnessId; access: 'none' | 'read' | 'write' };
+  /** For `command` tasks: the program and arguments that the owner typed in, or null to only try the patch. */
+  command?: string[] | null;
   /** Names of mission inputs this task may read. */
   inputs?: string[];
   /** Characters of the first input this task covers, when it covers only a part. */
@@ -77,6 +85,8 @@ export interface TaskSpec {
   optional?: boolean;
   /** The task whose result this one judges. */
   verifies?: string;
+  /** One of several attempts at the same thing. Only the attempt that is picked in the end counts for the mission. */
+  trial?: boolean;
   sim?: SimSpec;
 }
 
@@ -91,6 +101,8 @@ export interface Budget {
   maxReplans: number;
   maxOutputBytes: number;
   maxMessages: number;
+  /** Runs of external coding tools. */
+  maxHarnessRuns: number;
 }
 
 export interface Usage {
@@ -101,8 +113,11 @@ export interface Usage {
   replans: number;
   messages: number;
   outputBytes: number;
-  /** Time spent running, without pauses. */
+  /** Time in which at least one task ran. */
   activeMs: number;
+  harnessRuns: number;
+  /** As reported by the tools. They count differently, and some include text they keep in a cache. */
+  harnessTokens: number;
 }
 
 export interface MissionInput { name: string; mediaType: string; text: string }
@@ -129,6 +144,17 @@ export interface Mission {
   outcome: Outcome | null;
   error: string | null;
   experimentId: string | null;
+  /** Who asked for it: the owner in HIVE, or a program through the command line or MCP. */
+  origin: 'owner' | 'cli' | 'mcp';
+  /** Name that the program gave itself. */
+  client: string | null;
+  /** The mission whose tool asked for this one. */
+  parentMission: string | null;
+  depth: number;
+  /** The external tools in the plan, with the model they were planned to use. A later change of the settings does not reach this mission. */
+  harnesses: Partial<Record<HarnessId, { source: 'local' | 'account'; model: string }>>;
+  /** A program asked to start it, and the owner has not answered yet. */
+  requestedAt: number | null;
   createdAt: number;
   startedAt: number | null;
   finishedAt: number | null;
@@ -212,10 +238,30 @@ export interface Runtime {
   activeModel: number;
   maxModel: number;
   activeTools: number;
+  /** External programs: coding tools and test commands. */
+  activeHarness: number;
+  maxHarness: number;
   queued: number;
   agents: number;
   /** Measured by HIVE on this computer, or null when not sampled. */
   measured: { loadPercent: number | null; memoryPressure: 'normal' | 'warn' | 'critical' | 'unknown'; rssBytes: number };
+}
+
+/** What HIVE found out about an external coding tool on this computer. */
+export interface HarnessStatus { id: HarnessId; installed: boolean; path: string | null; version: string | null; login: string | null; problem: string | null; checkedAt: number }
+
+export interface HarnessSettings {
+  /** Off until the owner turns it on. */
+  enabled: boolean;
+  /** `local`: the model server of HIVE, which costs nothing. `account`: whatever the tool itself is signed in to. */
+  source: 'local' | 'account';
+  /** Empty: the default of HIVE (`local`) or of the tool (`account`). */
+  model: string;
+  /** Empty: found by name. */
+  path: string;
+  /** Runs at the same time. */
+  slots: number;
+  timeoutMinutes: number;
 }
 
 export interface Settings {
@@ -235,6 +281,13 @@ export interface Settings {
   pauseOnPressure: boolean;
   maxLoadPercent: number;
   budget: Budget;
+  harnesses: Record<HarnessId, HarnessSettings>;
+  /** Runs of all external tools together at the same time. */
+  maxHarnessSlots: number;
+  /** Folders that programs may name in a mission. The owner can always choose any project folder in HIVE. */
+  workspaces: string[];
+  /** What a program with the client key may start: nothing without the owner, or missions that use only the text they were given, on this computer. */
+  externalStart: 'ask' | 'safe';
   appearance: {
     time: 'auto' | 'day' | 'night';
     animation: 'full' | 'calm' | 'off';
@@ -255,7 +308,10 @@ export const DEFAULT_BUDGET: Budget = {
   maxReplans: 2,
   maxOutputBytes: 4_000_000,
   maxMessages: 2_000,
+  maxHarnessRuns: 6,
 };
+
+const HARNESS_DEFAULT: HarnessSettings = { enabled: false, source: 'local', model: '', path: '', slots: 1, timeoutMinutes: 10 };
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: 'ollama',
@@ -274,6 +330,10 @@ export const DEFAULT_SETTINGS: Settings = {
   pauseOnPressure: true,
   maxLoadPercent: 95,
   budget: DEFAULT_BUDGET,
+  harnesses: { claude: HARNESS_DEFAULT, codex: HARNESS_DEFAULT, pi: HARNESS_DEFAULT, opencode: HARNESS_DEFAULT },
+  maxHarnessSlots: 1,
+  workspaces: [],
+  externalStart: 'ask',
   appearance: { time: 'auto', animation: 'full', bubbles: true, nameplates: false, sound: false },
 };
 
@@ -281,6 +341,10 @@ export const DEFAULT_SETTINGS: Settings = {
 export const LIMITS = {
   workers: 16, modelSlots: 4, agents: 2000, queued: 20_000, tasksPerMission: 2000,
   inputBytes: 2_000_000, inputs: 40, objectiveChars: 4000,
+  /** External programs are heavy. More than this would make a laptop slow. */
+  harnessSlots: 3, harnessRuns: 60,
+  /** A tool inside a mission may ask for a mission once. That mission's tools may not. */
+  depth: 1, childMissions: 3,
 } as const;
 
 export interface MissionDetail {
@@ -311,6 +375,8 @@ export interface TemplateInfo {
   needs: 'nothing' | 'text' | 'csv' | 'json' | 'folder' | 'objective';
   sampleInputs: MissionInput[];
   demo?: boolean;
+  /** Needs external coding tools. */
+  tools?: boolean;
 }
 
 export interface CreateMission {
@@ -326,6 +392,14 @@ export interface CreateMission {
   budget?: Partial<Budget>;
   seed?: number;
   gateFinal?: boolean;
+  /** For work on a project: the tools that make proposals, one to three. */
+  crew?: HarnessId[];
+  /** Who reads the chosen change: a tool, the model of HIVE, or nobody. */
+  reviewer?: HarnessId | 'model' | null;
+  /** One program with arguments that shows whether a change works, such as "npm test". */
+  testCommand?: string | null;
+  /** Lets an external tool do the tasks of a role instead of the model. It sees only what the model would see. */
+  roleTools?: Partial<Record<RoleId, HarnessId>>;
   /** The owner agrees that a model server outside this computer sees the objective and documents to draft the plan. */
   allowRemoteDraft?: boolean;
 }

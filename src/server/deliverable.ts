@@ -17,7 +17,7 @@ const inUse = (tasks: Task[], checks: Verification[]): Verification[] => {
 /** An opinion that names no result it judges is a comment on a draft. A later task uses it, and then the draft is gone. */
 const isComment = (tasks: Task[], v: Verification): boolean => v.method === 'model' && !tasks.find((t) => t.id === v.taskId)?.verifies;
 /** The checks that decide what a result is worth. */
-export const countingChecks = (tasks: Task[], checks: Verification[]): Verification[] => inUse(tasks, checks).filter((v) => !isComment(tasks, v));
+export const countingChecks = (tasks: Task[], checks: Verification[]): Verification[] => inUse(tasks, checks).filter((v) => !isComment(tasks, v) && !tasks.find((t) => t.id === v.taskId)?.trial);
 
 /** Assembles the final document. The record at the end comes from stored checks, so a model cannot vouch for itself. */
 export function deliverable(store: Store, mission: Mission, taskId: string): string {

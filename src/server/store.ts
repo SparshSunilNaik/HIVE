@@ -1,22 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { DEFAULT_BUDGET } from '../shared/contracts.ts';
 import type { Agent, Artifact, CustomRole, Mission, Task, TaskSpec, Usage, Verification } from '../shared/contracts.ts';
 import type { Db, Param } from './db.ts';
 import { HiveError } from './errors.ts';
 
 export const newId = (prefix: string): string => `${prefix}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
 export const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
-export const EMPTY_USAGE: Usage = { modelCalls: 0, promptTokens: 0, completionTokens: 0, retries: 0, replans: 0, messages: 0, outputBytes: 0, activeMs: 0 };
+export const EMPTY_USAGE: Usage = { modelCalls: 0, promptTokens: 0, completionTokens: 0, retries: 0, replans: 0, messages: 0, outputBytes: 0, activeMs: 0, harnessRuns: 0, harnessTokens: 0 };
 
 type Row = Record<string, any>;
 
 export function toMission(r: Row): Mission {
-  const usage: Usage = JSON.parse(r.usage);
+  // Missions from before 1.0 lack the newer fields.
+  const usage: Usage = { ...EMPTY_USAGE, ...JSON.parse(r.usage) };
   if (r.running_since) usage.activeMs += Date.now() - r.running_since;
   return {
     id: r.id, title: r.title, objective: r.objective, constraints: JSON.parse(r.constraints), acceptance: JSON.parse(r.acceptance),
-    strategy: r.strategy, mode: r.mode, template: r.template, state: r.state, budget: JSON.parse(r.budget), usage,
+    strategy: r.strategy, mode: r.mode, template: r.template, state: r.state, budget: { ...DEFAULT_BUDGET, ...JSON.parse(r.budget) }, usage,
     requiredScopes: JSON.parse(r.required_scopes), grantedScopes: JSON.parse(r.granted_scopes), workspace: r.workspace, planHash: r.plan_hash,
     planNote: r.plan_note, seed: r.seed, model: r.model, outcome: r.outcome, error: r.error, experimentId: r.experiment_id,
+    origin: r.origin, client: r.client, parentMission: r.parent_mission, depth: r.depth, harnesses: JSON.parse(r.options).harnesses ?? {}, requestedAt: r.requested_at,
     createdAt: r.created_at, startedAt: r.started_at, finishedAt: r.finished_at,
   };
 }
@@ -85,7 +88,7 @@ export class Store {
   }
 
   addUsage(id: string, add: Partial<Usage>): Usage {
-    const usage: Usage = JSON.parse(this.missionRow(id).usage);
+    const usage: Usage = { ...EMPTY_USAGE, ...JSON.parse(this.missionRow(id).usage) };
     for (const [key, value] of Object.entries(add)) usage[key as keyof Usage] += value;
     this.db.run('UPDATE missions SET usage = ? WHERE id = ?', JSON.stringify(usage), id);
     return usage;

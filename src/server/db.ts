@@ -65,14 +65,31 @@ const MIGRATIONS: string[] = [
     results TEXT NOT NULL, error TEXT, created_at INTEGER NOT NULL, finished_at INTEGER
   ) STRICT;
   `,
+  // 1.0: missions that programs ask for, and external coding tools.
+  `
+  ALTER TABLE missions ADD COLUMN origin TEXT NOT NULL DEFAULT 'owner';
+  ALTER TABLE missions ADD COLUMN client TEXT;
+  ALTER TABLE missions ADD COLUMN parent_mission TEXT;
+  ALTER TABLE missions ADD COLUMN depth INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE missions ADD COLUMN requested_at INTEGER;
+  CREATE INDEX missions_parent ON missions(parent_mission) WHERE parent_mission IS NOT NULL;
+  ALTER TABLE attempts ADD COLUMN info TEXT;
+  CREATE TABLE jobs (
+    lease TEXT PRIMARY KEY, mission_id TEXT NOT NULL, task_id TEXT NOT NULL, folder TEXT NOT NULL,
+    pid INTEGER, started TEXT, at INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export type Param = string | number | null;
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
 
 /** One SQLite connection. Events written inside a transaction are published only after it commits. */
 export class Db {
   readonly path: string;
   private readonly raw: DatabaseSync;
+  get open(): boolean { return this.raw.isOpen; }
   private readonly cache = new Map<string, StatementSync>();
   private depth = 0;
   private outbox: HiveEvent[] = [];

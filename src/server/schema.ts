@@ -129,5 +129,18 @@ export const OUTPUT_SCHEMAS = {
       },
     },
   },
+  observations: {
+    type: 'object', required: ['observations'],
+    properties: {
+      observations: {
+        type: 'array', maxItems: 20,
+        items: {
+          type: 'object', required: ['file', 'quote', 'problem', 'severity'],
+          properties: { file: str(400, 1), quote: str(600, 1), problem: str(900, 5), severity: { type: 'string', enum: ['high', 'medium', 'low'] } },
+        },
+      },
+    },
+  },
+  patch: { type: 'object', open: true },
   data: { type: 'object', open: true },
 } as const satisfies Record<string, Schema>;
