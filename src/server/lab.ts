@@ -233,8 +233,8 @@ export class Lab {
         const wall = performance.now() - from;
         const used = process.cpuUsage(cpu);
         if (active.cancelled) return;
-        // Nobody would resume it, so a pause ends the experiment with its reason.
-        if (m.state === 'paused') throw new HiveError('invalid_state', m.error ?? 'The mission was paused.');
+        // Using up a limit is a result: this way of working did not solve the problem. Any other pause ends the experiment with its reason.
+        if (m.state === 'paused' && !/^The mission used its /.test(m.error ?? '')) throw new HiveError('invalid_state', m.error ?? 'The mission was paused.');
         run.wallMs += wall; run.jobs++;
         if (m.state === 'completed') run.completed++;
         if (job.grade(engine, m)) run.correct++;
