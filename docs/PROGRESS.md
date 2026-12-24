@@ -4,7 +4,7 @@ State: 1.0.0-rc.1, release candidate. Not tagged, not released, and later than t
 
 ## Done since 0.9.0-rc.1
 
-- Audit of the engine with 25 faults found and fixed, and a security review of the new parts with 4 faults found and fixed. [Register](release/findings.md)
+- Audit of the engine with 25 faults found and fixed, and a security review of the new parts with 5 faults found and fixed. [Register](release/findings.md)
 - Claude Code, Codex, Pi and OpenCode as executors, on private copies and in a sandbox. [What was tested](integrations.md)
 - A command line, an MCP server and an HTTP interface for other programs. [HIVE for other programs](interface.md)
 - Two more kinds of missions (change and review a project), two more experiments, reasons for each suggested strategy
