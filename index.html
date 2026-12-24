@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HIVE: Little minds. Big ideas.</title>
+<meta name="description" content="Meet a little colony of AI agents working together to solve big problems. HIVE runs on your own computer.">
+<meta name="theme-color" content="#bfe6f7">
+<meta property="og:title" content="HIVE: Little minds. Big ideas.">
+<meta property="og:description" content="Meet a little colony of AI agents working together to solve big problems.">
+<meta property="og:image" content="https://sparshsunilnaik.github.io/HIVE/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The pixel village of HIVE, where little agents work in open houses around a lantern tree.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="HIVE">
+<meta property="og:url" content="https://sparshsunilnaik.github.io/HIVE/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://sparshsunilnaik.github.io/HIVE/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="jersey.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="atkinson.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="sky">
+  <nav aria-label="Main"><a class="brand" href="#top"><img src="icon.svg" alt="" width="34" height="34">HIVE</a><a href="#agents">Agents</a><a href="#how">How it works</a><a href="#tools">Coding tools</a><a href="#results">Results</a><a href="#get">Get HIVE</a><button type="button" id="night" aria-pressed="false" hidden>Night</button></nav>
+  <div class="intro" id="top">
+    <h1><span class="little">Little minds. </span><span class="big"><span class="word">Big ideas.</span><span class="on-top" aria-hidden="true"><img class="at-b" src="pip.png" data-who="Pip" alt="" width="66" height="84"><img class="at-i wide-only" src="mochi-read.png" data-who="Mochi" alt="" width="66" height="84"><img class="at-e" src="bean.png" data-who="Bean" alt="" width="66" height="84"><img class="at-a" src="clover.png" data-who="Clover" alt="" width="66" height="84"><img class="at-s wide-only" src="biscuit.png" data-who="Biscuit" alt="" width="66" height="84"></span></span></h1>
+    <div class="lead"><p>Meet a little colony of AI agents working together to solve big problems.</p>
+      <div class="actions"><a class="button" href="#village">Explore the colony</a><a class="button light" href="#get">Get HIVE</a><a class="button light" href="https://github.com/SparshSunilNaik/HIVE">View on GitHub</a></div></div>
+  </div>
+</header>
+<main id="main">
+<section class="village" id="village" aria-labelledby="village-title">
+  <h2 id="village-title" class="sr">The colony</h2>
+  <div class="view"><img class="poster" src="village.png" alt="A pixel village with seven open houses around a courtyard with a pond and a lantern tree. Agents sit at desks, stroll and carry letters."><canvas hidden></canvas><div class="card" role="status" hidden></div></div>
+  <div class="player">
+    <p class="label"><b>Recorded demonstration.</b> The lantern festival is a scripted mission, recorded on 24 December 2026: no model ran, and its results are made up. The scheduling, the 2 retries and the 72 letters really happened. <span class="tip">Select an agent or a house to look closer.</span></p>
+    <div class="controls" hidden><button type="button" id="play">Pause</button><button type="button" id="again">Start again</button><button type="button" id="end">Skip to the result</button><button type="button" id="speed" aria-label="Speed 1×">1×</button><input type="range" id="seek" min="0" value="0" aria-label="Position in the recording"></div>
+    <p class="now" id="now"></p>
+    <details id="outcome" hidden><summary>Read what the colony delivered</summary><div class="paper" id="result"></div></details>
+    <noscript><p>The moving village needs JavaScript. Everything else on this page works without it.</p></noscript>
+  </div>
+</section>
+
+<section class="meadow" id="agents" aria-labelledby="agents-title">
+  <div class="wrap"><h2 id="agents-title">Meet the agents</h2><p class="sub">An agent is a role with a name. Forty-eight live in a new colony, and ten roles share the work. An agent without a task costs nothing at all.</p>
+  <ul class="crew"><li><button type="button" data-who="Pip" aria-label="Say hello to Pip"><img src="pip.png" alt="" width="176" height="224" loading="lazy"></button><h3>Pip</h3><p class="job">Coordinator</p><p>Takes your objective, splits it into small tasks and keeps an eye on every group.</p><q>One big job? Let me make it many little ones.</q></li><li><button type="button" data-who="Mochi" aria-label="Say hello to Mochi"><img src="mochi.png" alt="" width="176" height="224" loading="lazy"></button><h3>Mochi</h3><p class="job">Researcher</p><p>Reads your documents and writes down what is really there, always with the exact quote.</p><q>If I cannot quote it, I do not claim it.</q></li><li><button type="button" data-who="Bean" aria-label="Say hello to Bean"><img src="bean.png" alt="" width="176" height="224" loading="lazy"></button><h3>Bean</h3><p class="job">Courier</p><p>Carries results from one desk to the next. Every letter you see is a recorded message.</p><q>Special delivery!</q></li><li><button type="button" data-who="Clover" aria-label="Say hello to Clover"><img src="clover.png" alt="" width="176" height="224" loading="lazy"></button><h3>Clover</h3><p class="job">Verifier</p><p>Checks results with ordinary code wherever that is possible, and sends mistakes back.</p><q>Lovely. Now let me check it.</q></li><li><button type="button" data-who="Biscuit" aria-label="Say hello to Biscuit"><img src="biscuit.png" alt="" width="176" height="224" loading="lazy"></button><h3>Biscuit</h3><p class="job">Archivist</p><p>Files the finished work together with a record of what was checked and what was not.</p><q>Everything has its shelf.</q></li></ul>
+  <p class="fine">The looks and the lines are ours. What agents do in the app comes from recorded events, never from made-up thoughts.</p></div>
+</section>
+
+<section class="path" id="how" aria-labelledby="how-title">
+  <div class="wrap"><h2 id="how-title">How a mission works</h2>
+  <ol class="steps"><li><img src="hall.png" alt="" loading="lazy"><div><h3>You bring one objective</h3><p>Write what you want in a sentence or two. Add documents, a table or a project folder if the work needs them.</p><details><summary>The technical part</summary><p>HIVE suggests one of six ways to work, from a single agent to teams with leads. The suggestion follows fixed rules and says why. You can always choose another one.</p></details></div></li><li><img src="library.png" alt="" loading="lazy"><div><h3>It becomes a plan that you approve</h3><p>The objective turns into small tasks that depend on each other. You see the plan, its limits and every permission first. Nothing runs before you press start.</p><details><summary>The technical part</summary><p>A plan is a graph without loops. HIVE checks it and fixes it with a fingerprint, so that exactly the plan you saw is what runs. Tasks, model calls, tokens and time all have limits.</p></details></div></li><li><img src="workshop.png" alt="" loading="lazy"><div><h3>Agents work, pass letters and check each other</h3><p>Free agents pick up tasks that fit their role. Results travel to the next desk. When something fails, it is tried again, and when a check fails, the work goes back.</p><details><summary>The technical part</summary><p>A scheduler hands out each task with a lease in SQLite, so a crash loses at most the running step. After a restart, HIVE goes on where it stopped. Results are stored once, even if two answers arrive.</p></details></div></li><li><img src="archive.png" alt="" loading="lazy"><div><h3>You get the result, and how far to trust it</h3><p>The finished document says what code has confirmed, what only a model has judged and what nobody has checked.</p><details><summary>The technical part</summary><p>This record is written by code from stored checks, so a model cannot vouch for itself. The whole mission can be replayed from its journal, and exported as Markdown or JSON.</p></details></div></li></ol></div>
+</section>
+
+<section class="count" aria-labelledby="count-title">
+  <div class="wrap"><h2 id="count-title">Many agents do not mean many model calls</h2>
+  <p class="sub">This is how a new colony is set up. A thousand agents would still share the same six workers and the same single model slot.</p>
+  <dl><div><dt>48 agents</dt><dd class="folk" aria-hidden="true"><img src="folk-48.png" alt="" loading="lazy"></dd><dd>live in the village. They are names and roles in a database.</dd></div><div><dt>6 workers</dt><dd class="folk" aria-hidden="true"><img src="folk-6.png" alt="" loading="lazy"></dd><dd>tasks can run at the same time. The rest of the queue waits.</dd></div><div><dt>1 model slot</dt><dd class="folk" aria-hidden="true"><img src="folk-1.png" alt="" loading="lazy"></dd><dd>one request goes to the language model at a time, because it needs most of your memory.</dd></div></dl></div>
+</section>
+
+<section class="pond" id="results" aria-labelledby="results-title">
+  <div class="wrap"><h2 id="results-title">Is a swarm worth it?</h2>
+  <p class="sub">HIVE has a laboratory that asks this question. We print the answers that speak against us as well.</p>
+  <div class="findings">
+    <article><h3>Yes, when work can be divided</h3><p>Six workers found all primes below 6,000,000 3.6 times sooner than one. But 300 agents were no faster than 24, because both had six workers.</p><ul class="bars" aria-label="Time to count the primes"><li><span>1 agent <small>1 worker</small></span><i style="--w:100.0%" aria-hidden="true"></i><b>505 ms</b></li><li><span>8 agents <small>3 workers</small></span><i style="--w:40.4%" aria-hidden="true"></i><b>204 ms</b></li><li class="mark"><span>24 agents <small>6 workers</small></span><i style="--w:28.1%" aria-hidden="true"></i><b>142 ms</b></li><li><span>300 agents <small>6 workers</small></span><i style="--w:28.5%" aria-hidden="true"></i><b>144 ms</b></li></ul></article>
+    <article><h3>No, for a simple question</h3><p>Five questions about two short letters: one model call answered 15 of 15 correctly, and a small swarm 15. The swarm used 4.9 times the tokens.</p><ul class="bars" aria-label="Time for all five questions"><li class="mark"><span>One model call <small>15 of 15 correct</small></span><i style="--w:15.7%" aria-hidden="true"></i><b>29.2 s</b></li><li><span>One agent, in steps <small>14 of 15 correct</small></span><i style="--w:55.8%" aria-hidden="true"></i><b>1 min 44 s</b></li><li><span>Small swarm <small>15 of 15 correct</small></span><i style="--w:100.0%" aria-hidden="true"></i><b>3 min 6 s</b></li></ul></article>
+    <article><h3>Sometimes, the right method wins</h3><p>Ten packing puzzles: one quick method found the best answer in 4, three competing methods in 8. One exact method found all 10, all by itself.</p><ul class="bars" aria-label="Puzzles with the best answer"><li><span>One method <small>Densest first</small></span><i style="--w:40.0%" aria-hidden="true"></i><b>4 of 10</b></li><li><span>Two methods <small>Adds most valuable first</small></span><i style="--w:40.0%" aria-hidden="true"></i><b>4 of 10</b></li><li><span>Three methods <small>Adds shuffle and improve</small></span><i style="--w:80.0%" aria-hidden="true"></i><b>8 of 10</b></li><li class="mark"><span>One exact method <small>Tries every combination</small></span><i style="--w:100.0%" aria-hidden="true"></i><b>10 of 10</b></li></ul></article>
+  </div>
+  <p class="fine">Measured on one computer (Apple M4, 24 GB), with the small local model qwen3:4b. Five questions and ten puzzles are an indication, not proof. You can run the same experiments in the app.</p></div>
+</section>
+
+<section class="workshop" id="tools" aria-labelledby="tools-title">
+  <div class="wrap"><h2 id="tools-title">Works with the coding tools you have</h2>
+  <p class="sub">An agent can hand a task to a coding tool. The tool changes a private copy of your project, your tests decide, and you get a patch. In the other direction, these tools can plan missions in HIVE. You start them.</p>
+  <div class="scroll" role="region" aria-label="Coding tools" tabindex="0"><table><thead><tr><th scope="col">Tool</th><th scope="col">Takes work from HIVE</th><th scope="col">Uses HIVE over MCP</th><th scope="col">Made a described change, real model</th><th scope="col">Found a bug by itself, real model</th></tr></thead><tbody><tr><th scope="row"><img src="charm-claude.png" alt="" width="33" height="33"> Claude Code <small>2.1.358</small></th><td>Yes, scripted test</td><td>Yes, scripted test</td><td>2 of 2 attempts</td><td>No, 2 tries in 15 min 1 s</td></tr><tr><th scope="row"><img src="charm-codex.png" alt="" width="33" height="33"> Codex <small>0.167.1</small></th><td>Yes, scripted test</td><td>Yes, scripted test</td><td>1 of 2 attempts</td><td>No, 3 tries in 11 min 49 s</td></tr><tr><th scope="row"><img src="charm-pi.png" alt="" width="33" height="33"> Pi <small>1.11.0</small></th><td>Yes, scripted test</td><td>Yes, scripted test</td><td>2 of 2 attempts</td><td>No, 2 tries in 15 min 1 s</td></tr><tr><th scope="row"><img src="charm-opencode.png" alt="" width="33" height="33"> OpenCode <small>2.1.4</small></th><td>Yes, scripted test</td><td>Yes, scripted test</td><td>2 of 2 attempts</td><td>No, 2 tries in 15 min 1 s</td></tr></tbody></table></div>
+  <p class="fine">In a scripted test, the real program runs and a script plays the model. In the last two columns the small model qwen3:4b on the same computer did the thinking. It can carry out a change, but did not find a bug by itself. This is about the connection and not about how good a tool is. Tested on macOS with the versions shown. Nothing was tested with a paid account. The names belong to their owners, who have nothing to do with HIVE. The little helpers are our own drawings.</p></div>
+</section>
+
+<section class="looks" aria-labelledby="looks-title">
+  <div class="wrap"><h2 id="looks-title">A closer look</h2>
+  <div class="shots"><figure><img src="shot-review.jpg" width="1470" height="830" loading="lazy" alt="A plan before its start, with its limits and the permissions it asks for."><figcaption>You see the plan, the limits and the permissions first.</figcaption></figure><figure><img src="shot-agent.jpg" width="1470" height="830" loading="lazy" alt="The village with one agent selected, and a panel with the current task."><figcaption>Select any agent to see what it does now.</figcaption></figure><figure><img src="shot-result.jpg" width="1470" height="830" loading="lazy" alt="A finished document with a list of checks."><figcaption>Every result says what was checked.</figcaption></figure></div></div>
+</section>
+
+<section class="evening" id="get" aria-labelledby="get-title">
+  <div class="wrap"><h2 id="get-title">Bring the colony home</h2>
+  <div class="get"><div><p class="sub">HIVE runs on your computer. It needs no account, sends no statistics, and works without any model for its built-in missions.</p>
+    <ol class="setup"><li><p>Install <a href="https://nodejs.org">Node.js</a> 22.18 or newer. Then run:</p><pre tabindex="0"><code>git clone https://github.com/SparshSunilNaik/HIVE.git
+cd HIVE
+npm install
+npm start</code></pre><button type="button" id="copy" hidden>Copy the commands</button></li><li><p>Your browser opens the village. Press "Watch the demo".</p></li><li><p>For missions with a language model, start <a href="https://ollama.com">Ollama</a> with a model that you have, or name another server in Settings.</p></li></ol></div>
+    <div class="promises"><h3>What it will not do</h3><ul><li>Start anything that you have not approved</li><li>Change a file in your project</li><li>Send text to another computer without asking</li><li>Spend money behind your back</li></ul><p>It is young software. Models make mistakes, and local tests on one Mac are not the whole world. Read <a href="https://github.com/SparshSunilNaik/HIVE/blob/main/docs/limitations.md">what it cannot do yet</a>.</p></div></div></div>
+</section>
+</main>
+<footer class="evening"><div class="wrap"><p><b>HIVE</b> Little minds. Big ideas.</p><p><a href="https://github.com/SparshSunilNaik/HIVE">GitHub</a> <a href="https://github.com/SparshSunilNaik/HIVE/tree/main/docs">Documents</a> <a href="https://github.com/SparshSunilNaik/HIVE/blob/main/SECURITY.md">Security</a></p><p>No cookies and no statistics on this page. Fonts: <a href="jersey-license.txt">Jersey 15</a> and <a href="atkinson-license.txt">Atkinson Hyperlegible Next</a>, SIL Open Font License.</p></div></footer>
+<script type="module" src="site.js"></script>
+</body>
+</html>
