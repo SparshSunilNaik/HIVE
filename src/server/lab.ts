@@ -1,6 +1,8 @@
-import type { Budget, Mission, MissionInput, MissionMode, StrategyId, TaskSpec } from '../shared/contracts.ts';
+import { join } from 'node:path';
+import { HARNESS_IDS, type Budget, type HarnessId, type Mission, type MissionInput, type MissionMode, type StrategyId, type TaskSpec } from '../shared/contracts.ts';
 import type { ConditionResult, Experiment, LabRun, SuiteInfo } from '../shared/lab.ts';
 import { rng } from '../shared/random.ts';
+import { TOOLS } from '../shared/tools.ts';
 import { solve, type PackProblem } from '../tools/packing.ts';
 import { matches } from './check.ts';
 import { Db } from './db.ts';
@@ -10,8 +12,8 @@ import { buildPlan } from './plans.ts';
 import { newId } from './store.ts';
 import { TEMPLATES } from './templates.ts';
 
-interface Job { title: string; tasks: TaskSpec[]; mode: MissionMode; strategy: StrategyId; inputs?: MissionInput[]; objective?: string; grade: (engine: Engine, m: Mission) => boolean }
-interface Condition { id: string; label: string; note: string; agents: number; workers: number; jobs: () => Job[] }
+interface Job { title: string; tasks: TaskSpec[]; mode: MissionMode; strategy: StrategyId; inputs?: MissionInput[]; objective?: string; workspace?: string; harnesses?: Mission['harnesses']; grade: (engine: Engine, m: Mission) => boolean }
+interface Condition { id: string; label: string; note: string; agents: number; workers: number; jobs: () => Job[]; tool?: HarnessId }
 interface Suite extends SuiteInfo { conditions: Condition[]; findings: (r: ConditionResult[]) => string[] }
 
 const base = (key: string, title: string, dependsOn: string[], role: TaskSpec['role'] = 'analyst'): Omit<TaskSpec, 'executor'> => ({ key, title, description: title, role, dependsOn, output: 'data', expected: '', checks: [], priority: 5, maxAttempts: 3, timeoutMs: 120_000 });
@@ -19,9 +21,10 @@ const completed = (_: Engine, m: Mission) => m.state === 'completed';
 
 // ── Scripted work: only the scheduler is measured ────────────────────────
 
-const scripted = (): Job => {
+/** `failing`: the share of pieces that crash, and how often in a row. */
+const scripted = (failing = 0.08, times = 1): Job => {
   const random = rng(11);
-  const work = Array.from({ length: 60 }, (_, i): TaskSpec => ({ ...base(`w${i}`, `Piece ${i + 1}`, [], (['researcher', 'analyst', 'developer'] as const)[i % 3]!), executor: 'simulated', output: 'text', sim: { ms: 40 + Math.round(random() * 40), output: 'done', failures: random() < 0.08 ? ['crash'] : [] } }));
+  const work = Array.from({ length: 60 }, (_, i): TaskSpec => ({ ...base(`w${i}`, `Piece ${i + 1}`, [], (['researcher', 'analyst', 'developer'] as const)[i % 3]!), executor: 'simulated', output: 'text', sim: { ms: 40 + Math.round(random() * 40), output: 'done', failures: random() < failing ? Array(times).fill('crash') : [] } }));
   return { title: 'Scripted work', mode: 'simulation', strategy: 'map_reduce', grade: completed, tasks: [...work,
     { ...base('check', 'Check all', work.map((t) => t.key), 'verifier'), executor: 'simulated', output: 'text', sim: { ms: 60, output: 'checked', verdict: 'pass' } },
     { ...base('file', 'File', ['check'], 'archivist'), executor: 'system', output: 'text' }] };
@@ -73,6 +76,14 @@ const questions = (strategy: StrategyId): Job[] => QUESTIONS.map(({ ask, answer 
   } };
 });
 
+// ── Coding tools, all with the same model on this computer ────────────────
+
+const SHOP = join(import.meta.dirname, '../../examples/lantern-shop');
+const repair = (id: HarnessId, model: string): Job[] => {
+  const plan = buildPlan({ objective: 'One test fails. Correct price.js with the smallest change, so that ten lanterns already get the lower price.', constraints: [], acceptance: [], inputs: [], strategy: 'competing', mode: 'live', template: 'change', seed: 7, workspace: SHOP, gateFinal: false, crew: [id], testCommand: ['node', '--test'] });
+  return [{ title: `Repair with ${TOOLS[id].label}`, mode: 'live', strategy: 'competing', tasks: plan.tasks, workspace: SHOP, harnesses: { [id]: { source: 'local', model } }, grade: (_, m) => m.outcome === 'tested' }];
+};
+
 // ── Suites ───────────────────────────────────────────────────────────────
 
 const times = (a: number, b: number): string => (a / b).toFixed(1);
@@ -95,6 +106,9 @@ const sizes = (job: (slices: number) => Job, slices: number): Condition[] => [
 
 export const SUITES: Suite[] = [
   { id: 'scheduler', title: 'Does a larger colony work faster?', mode: 'simulation', summary: '60 scripted pieces of work, some of which crash once. Measures the scheduler alone.', measures: 'Speed, retries and overhead', repeats: 3, about: 'Under a minute', conditions: sizes(scripted, 60), findings: speed },
+  { id: 'failures', title: 'What do crashes cost?', mode: 'simulation', summary: 'The same 60 scripted pieces with six workers, while none, a tenth or a third of them crash.', measures: 'Lost time, retries and finished missions', repeats: 3, about: 'Under a minute',
+    conditions: [['none', 'No crashes', 0, 1], ['tenth', 'A tenth crashes once', 0.1, 1], ['third', 'A third crashes once', 0.33, 1], ['twice', 'A third crashes twice', 0.33, 2]].map(([id, label, share, times]) => ({ id: id as string, label: label as string, note: '6 workers, up to 3 attempts', agents: 24, workers: 6, jobs: () => [scripted(share as number, times as number)] })),
+    findings: (r) => { const none = by(r, 'none'); return [...r.slice(1).map((c) => `${c.label}: ${Math.round((c.retries / c.jobs) * 10) / 10} retries, ${Math.round(((c.wallMs - none.wallMs) / none.wallMs) * 100)}% more time.`), r.every((c) => c.completed === c.jobs) ? 'Every mission was still completed. A retry waits a moment first, and that pause is part of the extra time.' : `${r.reduce((s, c) => s + c.jobs - c.completed, 0)} missions were not completed.`]; } },
   { id: 'primes', title: 'Does dividing real work help?', mode: 'deterministic', summary: `Counts the primes below ${PRIME_LIMIT.toLocaleString('en-US')} and compares with the published answer.`, measures: 'Speed with real processor work', repeats: 3, about: 'Under a minute',
     conditions: [{ id: 'baseline', label: 'No division', note: 'The whole job as one task', agents: 1, workers: 1, jobs: () => [primes(1)] }, ...sizes(primes, 24)],
     findings: (r) => { const b = by(r, 'baseline'); const o = by(r, 'one'); return [...speed(r), `Dividing the job without extra workers changed the time by ${Math.round(((o.wallMs - b.wallMs) / b.wallMs) * 100)}%. That is the cost of coordination.`]; } },
@@ -117,6 +131,9 @@ export const SUITES: Suite[] = [
       return [`Correct answers: one call ${one.correct} of ${one.jobs}, one agent in steps ${seq.correct}, small swarm ${swarm.correct}.`, `The swarm used ${times(swarm.modelCalls, one.modelCalls)} times as many model calls and ${times(swarm.tokens, one.tokens)} times as many tokens as one call, and took ${times(swarm.wallMs, one.wallMs)} times as long.`,
         swarm.correct <= one.correct ? 'For short documents that fit into one call, the swarm did not answer better. Its advantage is that every quote was checked against the source.' : 'The swarm answered more questions correctly. With five questions this is an indication, not proof.'];
     } },
+  { id: 'coding', title: 'Which coding tool repairs a small mistake?', mode: 'live', summary: 'Every tool that is turned on and uses the model of HIVE gets the sample project with one failing test. Accounts are never used here.', measures: 'Whether all tests pass, time and tokens', repeats: 1, about: 'Several minutes for each tool',
+    conditions: HARNESS_IDS.map((id) => ({ id, label: TOOLS[id].label, note: 'Up to 3 attempts', agents: 8, workers: 2, tool: id, jobs: () => [] })),
+    findings: (r) => [...r.map((c) => `${c.label}: ${c.correct ? 'all tests pass' : 'no working change'} after ${c.toolRuns} ${c.toolRuns === 1 ? 'run' : 'runs'}.`), 'One small mistake and one model on this computer. This says little about larger work or other models.'] },
 ];
 
 const median = (v: number[]): number => { const s = [...v].sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1]! + s[s.length >> 1]!) / 2 : 0; };
@@ -138,6 +155,8 @@ export class Lab {
   async start(suiteId: string, repeats?: number): Promise<Experiment> {
     const suite = SUITES.find((s) => s.id === suiteId);
     if (!suite) throw new HiveError('invalid_input', 'This experiment does not exist.');
+    const usable = suite.conditions.filter((c) => !c.tool || (this.main.settings.harnesses[c.tool].enabled && this.main.settings.harnesses[c.tool].source === 'local'));
+    if (!usable.length) throw new HiveError('invalid_state', 'Turn on a coding tool in Settings first, with the model of HIVE.');
     if (this.active) throw new HiveError('invalid_state', 'Another experiment is running.');
     if (this.main.halted) throw new HiveError('invalid_state', 'The emergency stop is on. Release it first.');
     if (this.main.runtime().activeWorkers) throw new HiveError('invalid_state', 'A mission is running and would distort the measurement. Pause it or wait until it has finished.');
@@ -155,7 +174,7 @@ export class Lab {
       this.main.db.run("INSERT INTO experiments VALUES (?, ?, ?, 'running', ?, ?, NULL, ?, NULL)", active.id, suite.id, suite.title, JSON.stringify(config), JSON.stringify({ results: [], findings: [], progress: 0 }), Date.now());
       this.main.db.event('experiment.started', {}, { id: active.id, title: suite.title });
       this.main.holdFor('The laboratory is measuring. Missions wait until it has finished.');
-      void this.run(suite, config.repeats, model, active);
+      void this.run({ ...suite, conditions: usable }, config.repeats, model, active);
     } catch (error) { this.active = null; throw error; }
     return this.list().find((e) => e.id === active.id)!;
   }
@@ -169,7 +188,7 @@ export class Lab {
   get running(): boolean { return this.active !== null; }
 
   private async run(suite: Suite, repeats: number, model: string | null, active: NonNullable<Lab['active']>): Promise<void> {
-    const results: ConditionResult[] = suite.conditions.map((c) => ({ id: c.id, label: c.label, note: c.note, agents: c.agents, workers: c.workers, jobs: 0, completed: 0, correct: 0, wallMs: 0, minMs: 0, maxMs: 0, idleMs: 0, tasks: 0, retries: 0, messages: 0, modelCalls: 0, tokens: 0, cpuMs: 0, peakWorkers: 0, peakModel: 0, runs: [] }));
+    const results: ConditionResult[] = suite.conditions.map((c) => ({ id: c.id, label: c.label, note: c.note, agents: c.agents, workers: c.workers, jobs: 0, completed: 0, correct: 0, wallMs: 0, minMs: 0, maxMs: 0, idleMs: 0, tasks: 0, retries: 0, messages: 0, modelCalls: 0, toolRuns: 0, tokens: 0, cpuMs: 0, peakWorkers: 0, peakModel: 0, runs: [] }));
     const save = (state: string, error: string | null, findings: string[], progress: number) => {
       this.main.db.run('UPDATE experiments SET state = ?, error = ?, results = ?, finished_at = ? WHERE id = ?', state, error, JSON.stringify({ results, findings, progress }), state === 'running' ? null : Date.now(), active.id);
       this.main.db.event(state === 'running' ? 'experiment.progress' : 'experiment.ended', {}, { id: active.id, title: suite.title, state, progress });
@@ -205,12 +224,12 @@ export class Lab {
     engine.saveSettings({ ...main, colonySize: Math.max(10, c.agents), maxWorkers: c.workers, lowPower: false, maxModelSlots: main.lowPower ? 1 : main.maxModelSlots });
     active.engine = engine;
     try {
-      const budget: Partial<Budget> = { maxAgents: c.agents, maxParallel: c.workers, maxTasks: 400, maxRetries: 200, maxModelCalls: 60, maxMessages: 20_000 };
+      const budget: Partial<Budget> = { maxAgents: c.agents, maxParallel: c.workers, maxTasks: 400, maxRetries: 200, maxModelCalls: 60, maxHarnessRuns: 3, maxMessages: 20_000 };
       const run: LabRun = { wallMs: 0, correct: 0, completed: 0, jobs: 0 };
-      for (const job of c.jobs()) {
+      for (const job of c.tool ? repair(c.tool, main.harnesses[c.tool].model || model!) : c.jobs()) {
         const cpu = process.cpuUsage();
         const from = performance.now();
-        const m = await engine.finished(engine.launch({ title: job.title, objective: job.objective ?? job.title, tasks: job.tasks, mode: job.mode, strategy: job.strategy, inputs: job.inputs ?? [], budget, model }).id, true);
+        const m = await engine.finished(engine.launch({ title: job.title, objective: job.objective ?? job.title, tasks: job.tasks, mode: job.mode, strategy: job.strategy, inputs: job.inputs ?? [], budget, model, workspace: job.workspace ?? null, harnesses: job.harnesses ?? {} }).id, true);
         const wall = performance.now() - from;
         const used = process.cpuUsage(cpu);
         if (active.cancelled) return;
@@ -221,7 +240,7 @@ export class Lab {
         if (job.grade(engine, m)) run.correct++;
         into.idleMs += Math.max(0, wall - covered(engine, m.id));
         into.tasks += m.usage.retries + engine.store.tasks(m.id).length; into.retries += m.usage.retries; into.messages += m.usage.messages;
-        into.modelCalls += m.usage.modelCalls; into.tokens += m.usage.promptTokens + m.usage.completionTokens;
+        into.modelCalls += m.usage.modelCalls; into.toolRuns! += m.usage.harnessRuns; into.tokens += m.usage.promptTokens + m.usage.completionTokens + m.usage.harnessTokens;
         into.cpuMs += (used.user + used.system) / 1000;
       }
       into.runs.push(run);

@@ -27,7 +27,7 @@ export function LabView() {
 
 function Report({ e, suite, onCancel }: { e: Experiment; suite: SuiteInfo | undefined; onCancel: () => void }) {
   const r = e.results;
-  const quality = ['packing', 'reading'].includes(e.suite);
+  const quality = ['packing', 'reading', 'coding'].includes(e.suite);
   return <section class="report" aria-label={e.title}>
     <div class="head"><h2>{e.title}</h2>{e.state === 'running' && <Button icon="stop" onClick={onCancel}>Cancel</Button>}</div>
     <p class="hint">{when(e.createdAt)}{e.model ? `, with ${e.model}` : ''}. {suite?.measures}. {e.repeats > 1 ? `Times are the median of ${e.repeats} repeats, and the thin line shows the fastest and the slowest.` : 'Each condition ran once, so small differences mean little.'}</p>
@@ -37,7 +37,7 @@ function Report({ e, suite, onCancel }: { e: Experiment; suite: SuiteInfo | unde
       {quality && <Bars title="Correct answers" rows={r} value={(c) => c.correct} max={Math.max(...r.map((c) => c.jobs))} text={(c) => `${c.correct} of ${c.jobs}`} />}
       <Bars title={quality ? 'Time for all problems' : 'Time to finish'} rows={r} value={(c) => c.wallMs} range={(c) => [c.minMs, c.maxMs]} max={Math.max(...r.map((c) => c.maxMs))} text={(c) => duration(c.wallMs)} />
       {e.findings.length > 0 && <div class="findings"><h3>What this shows</h3><ul>{e.findings.map((f) => <li key={f}>{f}</li>)}</ul></div>}
-      <div class="scroll" tabIndex={0} role="region" aria-label="All measurements"><table><thead><tr><th>Condition</th><th class="num">Agents</th><th class="num">Workers</th><th class="num">Tasks</th><th class="num">Retries</th><th class="num">Messages</th><th class="num">Model calls</th><th class="num">Tokens</th><th class="num">Processor time</th><th class="num">Most at once</th></tr></thead><tbody>{r.map((c) => <tr key={c.id}><td><b>{c.label}</b><small>{c.note}</small></td><td class="num">{c.agents}</td><td class="num">{c.workers}</td><td class="num">{count(c.tasks)}</td><td class="num">{count(c.retries)}</td><td class="num">{count(c.messages)}</td><td class="num">{count(c.modelCalls)}</td><td class="num">{count(c.tokens)}</td><td class="num">{duration(c.cpuMs)}</td><td class="num">{c.peakWorkers}</td></tr>)}</tbody></table></div>
+      <div class="scroll" tabIndex={0} role="region" aria-label="All measurements"><table><thead><tr><th>Condition</th><th class="num">Agents</th><th class="num">Workers</th><th class="num">Tasks</th><th class="num">Retries</th><th class="num">Messages</th><th class="num">Model calls</th>{r.some((c) => c.toolRuns) && <th class="num">Tool runs</th>}<th class="num">Tokens</th><th class="num">Processor time</th><th class="num">Most at once</th></tr></thead><tbody>{r.map((c) => <tr key={c.id}><td><b>{c.label}</b><small>{c.note}</small></td><td class="num">{c.agents}</td><td class="num">{c.workers}</td><td class="num">{count(c.tasks)}</td><td class="num">{count(c.retries)}</td><td class="num">{count(c.messages)}</td><td class="num">{count(c.modelCalls)}</td>{r.some((v) => v.toolRuns) && <td class="num">{count(c.toolRuns ?? 0)}</td>}<td class="num">{count(c.tokens)}</td><td class="num">{duration(c.cpuMs)}</td><td class="num">{c.peakWorkers}</td></tr>)}</tbody></table></div>
     </>}
   </section>;
 }

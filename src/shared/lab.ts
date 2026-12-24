@@ -11,7 +11,7 @@ export interface ConditionResult {
   jobs: number; completed: number; correct: number; wallMs: number; minMs: number; maxMs: number;
   /** Time in which no task was running. */
   idleMs: number;
-  tasks: number; retries: number; messages: number; modelCalls: number; tokens: number; cpuMs: number; peakWorkers: number; peakModel: number; runs: LabRun[];
+  tasks: number; retries: number; messages: number; modelCalls: number; /** Runs of coding tools. Missing in experiments from before 1.0. */ toolRuns?: number; tokens: number; cpuMs: number; peakWorkers: number; peakModel: number; runs: LabRun[];
 }
 export interface Experiment {
   id: string; suite: string; title: string; state: 'running' | 'completed' | 'failed' | 'cancelled'; error: string | null; createdAt: number; finishedAt: number | null;
