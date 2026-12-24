@@ -31,7 +31,8 @@ export async function hive(port: number, settings: object = {}): Promise<Hive> {
   };
   const end = async () => { const gone = new Promise((r) => child.once('exit', r)); child.kill('SIGTERM'); await gone; };
   await begin();
-  await api('PUT', '/settings', { provider: 'fixture', ...settings });
+  // Whether other programs need the memory now must not decide a test. The waiting itself is tested in test/unit.
+  await api('PUT', '/settings', { provider: 'fixture', pauseOnPressure: false, ...settings });
   const browser = await chromium.launch();
   return {
     url, dir, browser, api, get key() { return key; },

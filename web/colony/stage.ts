@@ -3,7 +3,7 @@ import { hash32 } from '../../src/shared/random.ts';
 import { DEPARTMENTS, ROLES } from '../../src/shared/roles.ts';
 import type { TaskView, World as State } from '../state.ts';
 import { CELL_H, CELL_W, FEET, FRAMES, OUTFITS, drawPerson, lookOf, type Frame, type Look } from './people.ts';
-import { cat, duck, icon, type Icon } from './props.ts';
+import { CHARMS, cat, charmOf, duck, icon, type Charm, type Icon } from './props.ts';
 import { Px, shade } from './px.ts';
 import { CAMPUS, GRID, TILE, WORLD, buildWorld, type Spot, type Station, type World } from './world.ts';
 
@@ -460,6 +460,7 @@ export class Stage {
     const sxx = cx + FRAME_INDEX[f] * CELL_W;
     if (flip) { ctx.save(); ctx.translate(x + CELL_W / 2, y - FEET); ctx.scale(-1, 1); ctx.drawImage(page, sxx, cy, CELL_W, CELL_H, 0, 0, CELL_W, CELL_H); ctx.restore(); }
     else ctx.drawImage(page, sxx, cy, CELL_W, CELL_H, x - CELL_W / 2, y - FEET, CELL_W, CELL_H);
+    this.charm(a);
     if (a.carry) ctx.drawImage(this.icon('envelope'), x + (a.dir === 'side' ? (a.flip ? -13 : 0) : -6), y - (a.dir === 'up' ? 13 : 11));
     ctx.globalAlpha = 1;
   }
@@ -476,6 +477,13 @@ export class Stage {
     const task = a.task ? this.state?.tasks.get(a.task) : undefined;
     const kind = a.sign?.kind ?? (task?.executor === 'model' || (a.task && !task) ? 'dots' : this.waitsForOthers(a) ? 'clock' : null);
     if (kind) ctx.drawImage(this.icon(kind), x - 6, Math.round(a.y) - 40 + bob);
+  }
+
+  /** What does the work now: a coding tool, the model, or ordinary code. Scripted work shows nothing. */
+  private charm(a: Actor): void {
+    const t = a.task && !a.moving ? this.state?.tasks.get(a.task) : undefined;
+    const kind = t && charmOf(t);
+    if (kind) this.ctx.drawImage(charmImage(kind), Math.round(a.x) + 8, Math.round(a.y) - 11);
   }
 
   /** The agent that keeps a department shows a clock while its tasks wait for the results of others. */
@@ -854,6 +862,10 @@ export function findPath(blocked: Uint8Array, x0: number, y0: number, x1: number
   out.push(x1, y1);
   return out;
 }
+
+const charms = new Map<Charm, HTMLCanvasElement>();
+function charmImage(kind: Charm): HTMLCanvasElement { let im = charms.get(kind); if (!im) charms.set(kind, (im = toCanvas(CHARMS[kind]))); return im; }
+export const charmUrl = (kind: Charm): string => charmImage(kind).toDataURL();
 
 const portraits = new Map<string, string>();
 /** Head and shoulders of an agent, as an image address. */

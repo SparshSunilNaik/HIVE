@@ -276,3 +276,7 @@ summary { cursor: pointer; font-weight: 600; padding: 6px 0; } .all-tasks table 
   .filters label { flex: 1 1 140px; } .welcome { padding: 20px; } .welcome h2 { font-size: 34px; } .journal li:not(.day) { grid-template-columns: 66px 10px 1fr; gap: 8px; } .replay-stage { height: 52vh; } .controls { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+.settings .wide { grid-column: 1 / -1; } .settings .wide > p { max-width: 75ch; }
+.tool-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; } .tool-list > li { display: grid; gap: 13px; padding: 16px 18px 18px; background: var(--ink); clip-path: var(--cut); } .tool-head { display: flex; align-items: center; gap: 11px; } .tool-head h3 { font: 400 23px/1.2 Jersey, sans-serif; }
+.charm { image-rendering: pixelated; vertical-align: -5px; }
+.advice { display: grid; gap: 9px; padding: 14px 18px 16px; background: var(--panel); clip-path: var(--cut); }

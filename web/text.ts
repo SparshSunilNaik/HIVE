@@ -1,4 +1,5 @@
-import type { HiveEvent, Mission, MissionMode, Outcome, PermissionScope, StrategyId, TaskState } from '../src/shared/contracts.ts';
+import { HARNESS_IDS, type HarnessId, type HiveEvent, type Mission, type MissionMode, type Outcome, type PermissionScope, type StrategyId, type TaskState } from '../src/shared/contracts.ts';
+import { TOOLS } from '../src/shared/tools.ts';
 import { store } from './store.ts';
 
 export const MODES: Record<MissionMode, { label: string; about: string }> = {
@@ -16,6 +17,7 @@ export const STRATEGIES: Record<StrategyId, { label: string; about: string }> = 
 };
 export const OUTCOMES: Record<Outcome, { label: string; about: string; tone: string }> = {
   verified: { label: 'Verified by code', about: 'Code computed the result a second time, or checked it against the rules.', tone: 'good' },
+  tested: { label: 'Tested', about: 'Your test command passed with this change. That shows only what the tests cover.', tone: 'good' },
   evidence_checked: { label: 'Evidence checked', about: 'Code found every quote in your sources. The conclusions are still written by a model.', tone: 'good' },
   reviewed: { label: 'Reviewed by a model', about: 'Another model call judged the result. That is an opinion, not proof.', tone: 'info' },
   unverified: { label: 'Not verified', about: 'Nothing checked this beyond its form.', tone: 'warn' },
@@ -28,10 +30,14 @@ export const SCOPES: Record<PermissionScope, { label: string; about: string }> =
   'inputs.read': { label: 'Read the inputs of this mission', about: 'Only the files you added here.' },
   'workspace.read': { label: 'Read one folder', about: 'Read only. Hidden files and links out of the folder are skipped.' },
   compute: { label: 'Run built-in calculations', about: 'Fixed tools that ship with HIVE. They cannot run commands.' },
+  'workspace.copy': { label: 'Give the tool a private copy of one folder', about: 'The tool works on the copy. Your folder stays as it is. Files with secrets are left out.' },
+  'command.run': { label: 'Run your test command', about: 'It runs in a private copy, without network and without your files. It is still code from the project.' },
+  ...(Object.fromEntries(HARNESS_IDS.map((h) => [`harness.${h}`, { label: `Let ${TOOLS[h].label} do tasks`, about: 'It runs as a program of its own, only for this mission.' }])) as Record<`harness.${HarnessId}`, { label: string; about: string }>),
 };
 export const MISSION_STATES: Record<Mission['state'], string> = { planning: 'Planning', planned: 'Ready to start', running: 'Running', paused: 'Paused', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled' };
 export const TASK_STATES: Record<TaskState, string> = { pending: 'Waiting for others', ready: 'In the queue', awaiting_approval: 'Needs your approval', running: 'Working', retry_wait: 'Will try again', succeeded: 'Done', failed: 'Failed', cancelled: 'Cancelled', blocked: 'Blocked' };
-export const EXECUTORS = { model: 'Language model', tool: 'Built-in tool', system: 'HIVE itself', simulated: 'Scripted' } as const;
+export const EXECUTORS = { model: 'Language model', tool: 'Built-in tool', system: 'HIVE itself', simulated: 'Scripted', harness: 'Coding tool', command: 'Test run' } as const;
+export const doneBy = (t: { executor: keyof typeof EXECUTORS; harness?: { id: HarnessId } }): string => (t.harness ? TOOLS[t.harness.id].label : EXECUTORS[t.executor]);
 
 export function duration(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) return '';
@@ -71,6 +77,9 @@ export function describe(e: HiveEvent, titles?: Record<string, string>): { text:
     case 'mission.replanned': return { text: `Part of ${m} was planned again`, detail: d.reason, tone: 'warn' };
     case 'mission.budget': return { text: `The budget of ${m} was raised`, tone: 'plain' };
     case 'mission.deleted': return { text: `"${d.title}" was deleted`, tone: 'plain' };
+    case 'mission.requested': return { text: `${d.client ?? 'A program'} asks you to start ${m}`, tone: 'warn' };
+    case 'tool.started': return { text: `${who} hands ${task()} to ${TOOLS[d.tool as HarnessId]?.label ?? 'a coding tool'}`, detail: { none: 'It sees no files.', read: 'It reads a private copy.', write: 'It changes a private copy.' }[d.access as 'none'], tone: 'plain' };
+    case 'tool.ended': { const name = TOOLS[d.tool as HarnessId]?.label ?? 'The coding tool'; return d.ok ? { text: `${name} finished ${task()}`, detail: duration(d.ms), tone: 'plain' } : { text: `${name} stopped without a result`, detail: d.reason, tone: 'warn' }; }
     case 'plan.started': return { text: `${who} is drafting a plan`, tone: 'plain' };
     case 'plan.rejected': return { text: `The draft plan had a fault and is written again`, detail: d.reason, tone: 'warn' };
     case 'plan.ended': return { text: `${who} finished planning`, tone: 'plain' };

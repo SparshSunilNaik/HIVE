@@ -6,8 +6,8 @@ import { Colony } from '../colony/view.tsx';
 import type { Pick, Stage } from '../colony/stage.ts';
 import { progress, type TaskView } from '../state.ts';
 import { agentName, agentsOf, attempt, currentMission, missions, startDemo, useStore } from '../store.ts';
-import { EXECUTORS, TASK_STATES, clock, describe, duration, plural } from '../text.ts';
-import { Bar, Button, Icon, Link, MissionTag, ModeTag, Portrait, Rows, Tag, TaskTag, roleLabel } from '../ui.tsx';
+import { TASK_STATES, clock, describe, doneBy, duration, plural } from '../text.ts';
+import { Bar, Button, Charm, Icon, Link, MissionTag, ModeTag, Portrait, Rows, Tag, TaskTag, roleLabel } from '../ui.tsx';
 
 const go = (path: string) => { location.hash = path; };
 export const pickPath = (p: Pick | null) => (p ? `#/colony/${p.kind === 'agent' ? 'agent' : 'place'}/${p.id}` : '#/colony');
@@ -123,21 +123,26 @@ function Alerts({ mission: m }: { mission: Mission | null }) {
   const waiting = [...s.world.tasks.values()].filter((t) => t.state === 'awaiting_approval');
   const hold = s.runtime!.hold;
   const trouble = m && ['paused', 'failed'].includes(m.state) && m.error;
-  if (!waiting.length && !hold && !trouble) return null;
+  const asked = missions().filter((v) => v.requestedAt && v.state === 'planned');
+  if (!waiting.length && !hold && !trouble && !asked.length) return null;
   return <div class="alerts" role="status">
     {trouble && <p class="alert"><Icon name="warn" /><span>{m.error}</span></p>}
     {hold && <p class="alert"><Icon name="clock" /><span>{hold}</span></p>}
+    {asked.slice(0, 2).map((v) => <p class="alert" key={v.id}><Icon name="warn" /><span>{v.client ?? 'A program'} asks to start "{v.title}". <a href={`#/missions/${v.id}`}>Look at it</a></span></p>)}
     {waiting.slice(0, 3).map((t) => <p class="alert" key={t.id}><Icon name="warn" /><span>"{t.title}" needs your approval. <a href={`#/missions/${t.missionId}/plan`}>Decide</a></span></p>)}
   </div>;
 }
 
 function Meters() {
-  const r = useStore().runtime!;
+  const s = useStore();
+  const r = s.runtime!;
+  const tools = r.activeHarness > 0 || Object.values(s.settings!.harnesses).some((h) => h.enabled);
   const dots = (on: number, of: number) => <span class="dots" aria-hidden="true">{Array.from({ length: of }, (_, i) => <i key={i} class={i < on ? 'on' : ''} />)}</span>;
   return <dl class="meters" aria-label="Colony at work">
     <div title="Agents are roles with names. They cost nothing while they rest."><dt>Agents</dt><dd>{r.agents}</dd></div>
     <div title="Workers are the tasks that run at the same time."><dt>Workers</dt><dd>{r.activeWorkers}<small> of {r.maxWorkers}</small>{dots(r.activeWorkers, r.maxWorkers)}</dd></div>
     <div title="A model slot is one language model call at a time."><dt>Model slots</dt><dd>{r.activeModel}<small> of {r.maxModel}</small>{dots(r.activeModel, r.maxModel)}</dd></div>
+    {tools && <div title="Runs of coding tools at the same time."><dt>Tool runs</dt><dd>{r.activeHarness}<small> of {r.maxHarness}</small>{dots(r.activeHarness, r.maxHarness)}</dd></div>}
     <div><dt>In queue</dt><dd>{r.queued}</dd></div>
   </dl>;
 }
@@ -192,10 +197,12 @@ export function AgentPanel({ id, onClose }: { id: string; onClose: () => void })
       <p class="strong"><a href={`#/missions/${shown.missionId}/plan/${shown.id}`}>{shown.title}</a></p>
       <dl class="facts">
         <dt>State</dt><dd><TaskTag state={shown.state} /></dd>
-        <dt>Done by</dt><dd>{EXECUTORS[shown.executor]}{detail?.task.model ? `, ${detail.task.model}` : ''}{detail?.task.tool ? `, ${detail.task.tool.name}` : ''}</dd>
+        <dt>Done by</dt><dd><Charm task={shown} /> {doneBy(shown)}{detail?.task.model ? `, ${detail.task.model}` : ''}{detail?.task.tool ? `, ${detail.task.tool.name}` : ''}</dd>
         {live?.startedAt && <><dt>Running for</dt><dd>{duration(now - live.startedAt)}</dd></>}
         {!live && detail?.task.startedAt && detail.task.finishedAt && <><dt>Took</dt><dd>{duration(detail.task.finishedAt - detail.task.startedAt)}</dd></>}
         {!!chars && <><dt>Written so far</dt><dd>{plural(chars, 'character')}</dd></>}
+        {detail?.task.harness && <><dt>Files</dt><dd>{({ none: 'Sees no files', read: 'Reads a private copy of the project', write: 'Changes a private copy of the project' } as Record<string, string>)[detail.task.harness.access]}</dd></>}
+        {detail?.task.command && <><dt>Command</dt><dd><code>{detail.task.command.join(' ')}</code>, in a private copy without network</dd></>}
         {shown.attempt > 1 && <><dt>Attempt</dt><dd>{shown.attempt}</dd></>}
         <dt>Needs</dt><dd>{needs.length ? <ul class="items">{needs.slice(0, 5).map((t) => <li key={t.id}>{t.title} <small>({TASK_STATES[t.state].toLowerCase()})</small></li>)}{needs.length > 5 && <li>and {needs.length - 5} more</li>}</ul> : 'Nothing else'}</dd>
       </dl>

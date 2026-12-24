@@ -1,9 +1,9 @@
-import type { Agent, CustomRole, ExecutorKind, HiveEvent, Mission, RoleId, Runtime, Settings, Snapshot, TaskState } from '../src/shared/contracts.ts';
+import type { Agent, CustomRole, ExecutorKind, HarnessId, HiveEvent, Mission, RoleId, Runtime, Settings, Snapshot, TaskState } from '../src/shared/contracts.ts';
 
 /** What the colony needs to know about a task. Built from events, so live view and replay share it. */
 export interface TaskView {
   id: string; missionId: string; key: string; title: string; role: RoleId; dependsOn: string[]; executor: ExecutorKind; priority: number;
-  state: TaskState; attempt: number; agentId: string | null; replacedBy: string | null; verifies?: string; startedAt: number | null; error: string | null; gate?: boolean;
+  state: TaskState; attempt: number; agentId: string | null; replacedBy: string | null; verifies?: string; startedAt: number | null; error: string | null; gate?: boolean; harness?: { id: HarnessId };
 }
 
 export interface World {
@@ -14,7 +14,7 @@ export interface World {
   work: Map<string, string>;
 }
 
-const view = (t: any): TaskView => ({ id: t.id, missionId: t.missionId, key: t.key, title: t.title, role: t.role, dependsOn: t.dependsOn, executor: t.executor, priority: t.priority, state: t.state, attempt: t.attempt, agentId: t.agentId, replacedBy: t.replacedBy, verifies: t.verifies, gate: t.gate, startedAt: t.startedAt ?? null, error: t.error ?? null });
+const view = (t: any): TaskView => ({ id: t.id, missionId: t.missionId, key: t.key, title: t.title, role: t.role, dependsOn: t.dependsOn, executor: t.executor, priority: t.priority, state: t.state, attempt: t.attempt, agentId: t.agentId, replacedBy: t.replacedBy, verifies: t.verifies, gate: t.gate, harness: t.harness, startedAt: t.startedAt ?? null, error: t.error ?? null });
 
 export function worldFrom(s: Pick<Snapshot, 'agents' | 'missions' | 'tasks'>): World {
   const w: World = { agents: new Map(s.agents.map((a) => [a.id, a])), tasks: new Map(s.tasks.map((t) => [t.id, view(t)])), missions: new Map(s.missions.map((m) => [m.id, m])), work: new Map() };
@@ -41,6 +41,7 @@ export function apply(w: World, e: HiveEvent): void {
     if (e.type === 'mission.cancelled') m.finishedAt = e.at;
     if (e.type === 'mission.paused') m.error = e.data.reason;
     if (e.type === 'mission.resumed') m.error = null;
+    if (e.type === 'mission.started' || m.finishedAt) m.requestedAt = null;
   }
   if (e.type === 'mission.planned' || e.type === 'mission.replanned') {
     for (const t of e.data.tasks) {
@@ -48,6 +49,7 @@ export function apply(w: World, e: HiveEvent): void {
       w.tasks.set(t.id, { ...view(t), startedAt: old?.startedAt ?? null });
     }
   }
+  if (m && e.type === 'mission.requested') m.requestedAt = e.at;
   if (e.type === 'mission.deleted') { w.missions.delete(e.data.id); for (const t of [...w.tasks.values()]) if (t.missionId === e.data.id) w.tasks.delete(t.id); }
   if (e.type === 'agent.renamed') { const a = w.agents.get(e.agentId!); if (a) w.agents.set(a.id, { ...a, name: e.data.name }); }
   if (e.type === 'plan.started' && e.agentId) w.work.set(e.agentId, e.missionId!);

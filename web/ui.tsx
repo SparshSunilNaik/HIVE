@@ -2,7 +2,8 @@ import type { ButtonHTMLAttributes, ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Agent, Mission, Outcome, TaskState } from '../src/shared/contracts.ts';
 import { ROLES } from '../src/shared/roles.ts';
-import { portrait } from './colony/stage.ts';
+import { charmOf } from './colony/props.ts';
+import { charmUrl, portrait } from './colony/stage.ts';
 import { MISSION_STATES, MODES, OUTCOMES, TASK_STATES } from './text.ts';
 
 /** Interface icons on a 9 by 9 grid, in the same hand as the colony. */
@@ -108,6 +109,12 @@ export function Rows<T>({ items, height, render, label, empty }: { items: T[]; h
   const from = Math.max(0, Math.floor(view.top / height) - 6);
   const to = Math.min(items.length, Math.ceil((view.top + view.h) / height) + 6);
   return <div class="rows" ref={ref} tabIndex={0} role="region" aria-label={label}>{items.length === 0 ? empty : <ul style={{ height: `${items.length * height}px` }}>{items.slice(from, to).map((item, i) => <li key={from + i} style={{ top: `${(from + i) * height}px`, height: `${height}px` }} aria-setsize={items.length} aria-posinset={from + i + 1}>{render(item, from + i)}</li>)}</ul>}</div>;
+}
+
+/** The same small companion that sits next to the agent in the colony. */
+export function Charm({ task, size = 22 }: { task: Parameters<typeof charmOf>[0]; size?: number }) {
+  const kind = charmOf(task);
+  return kind ? <img class="charm" src={charmUrl(kind)} width={size} height={size} alt="" /> : null;
 }
 
 export const roleLabel = (a: Pick<Agent, 'role' | 'customRole'>, roles: { id: string; name: string }[]): string => (a.customRole && roles.find((r) => r.id === a.customRole)?.name) || ROLES[a.role].label;

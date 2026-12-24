@@ -81,8 +81,11 @@ test('reduced motion keeps the colony still', async () => {
 test('a finished mission can be replayed, clearly marked, without touching the server', async () => {
   const m = await start('packing').catch(async () => { const t = (await h.api('GET', '/templates')).find((v: any) => v.id === 'packing'); const c = await h.api('POST', '/missions', { template: 'packing', objective: t.objective, inputs: t.sampleInputs }); return h.api('POST', `/missions/${c.id}/start`, { planHash: c.planHash, scopes: c.requiredScopes }); });
   await until(async () => (await h.api('GET', `/missions/${m.id}`)).mission.state === 'completed', 'mission');
-  const { seq } = await h.api('GET', '/snapshot');
+  const events = async () => (await h.api('GET', `/missions/${m.id}/events`)).length;
+  const recorded = await events();
   const { page } = await h.open({ path: `#/journal/${m.id}` });
+  const sent: string[] = [];
+  page.on('request', (r) => { if (r.method() !== 'GET') sent.push(`${r.method()} ${r.url()}`); });
   await page.getByText('Replay, not live').waitFor();
   await page.getByRole('button', { name: 'Pause' }).click().catch(() => {});
   const slider = page.getByRole('slider', { name: 'Position' });
@@ -93,7 +96,8 @@ test('a finished mission can be replayed, clearly marked, without touching the s
   await page.getByText('Before the first event').waitFor();
   await page.getByRole('button', { name: 'Next event' }).click();
   await page.locator('.replay-now').getByText(/New mission/).waitFor();
-  assert.equal((await h.api('GET', '/snapshot')).seq, seq);
+  assert.deepEqual(sent, [], 'a replay only reads');
+  assert.equal(await events(), recorded);
 });
 
 test('the emergency stop halts everything until it is lifted', async () => {

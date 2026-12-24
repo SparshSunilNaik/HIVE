@@ -1,4 +1,5 @@
-import type { Mission, Task, Verification } from '../shared/contracts.ts';
+import type { HarnessId, Mission, Task, Verification } from '../shared/contracts.ts';
+import { TOOLS } from '../shared/tools.ts';
 import type { Store } from './store.ts';
 
 const MODE: Record<Mission['mode'], string> = {
@@ -43,8 +44,13 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
     return [...by.values()].map((g) => `- ${word[g[0]!.verdict]}: ${line(g[0]!.check)}. ${g.length > 1 ? `In ${g.length} tasks.` : line(g[0]!.detail)}`);
   };
 
+  const tools = [...new Set(all.flatMap((t) => (t.harness ? [TOOLS[t.harness.id as HarnessId].label] : [])))].join(' and ');
+  const patch = mission.template === 'change';
+  const tested = checks.some((v) => v.method === 'objective' && v.verdict === 'pass') && all.some((t) => t.trial && t.verifies && t.command);
   const doubts: string[] = [];
-  if (mission.mode === 'live') doubts.push(evidence.length ? 'The quotes were found in your documents. The wording and the conclusions around them come from a model and may be wrong.' : 'No sources were checked. Treat statements of fact as unconfirmed.');
+  if (patch) doubts.push(tested ? 'Your test command passed. That shows only what the tests cover, so read the change before you use it.' : 'No test command showed that the change works. Try it before you use it.');
+  else if (mission.template === 'inspect') doubts.push('The quoted lines exist in the project. Whether each finding is a real problem is the opinion of a model.');
+  else if (mission.mode === 'live') doubts.push(evidence.length ? 'The quotes were found in your documents. The wording and the conclusions around them come from a model and may be wrong.' : 'No sources were checked. Treat statements of fact as unconfirmed.');
   if (!mission.acceptance.length && mission.mode === 'live') doubts.push('You gave no acceptance criteria, so nothing was measured against them.');
   for (const t of tasks.values()) {
     if (t.state === 'failed' && t.optional) doubts.push(`"${t.title}" failed, so its part is missing.`);
@@ -59,7 +65,7 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
   const agents = new Set(db.all('SELECT DISTINCT a.agent_id FROM attempts a JOIN tasks t ON t.id = a.task_id WHERE t.mission_id = ?', mission.id).map((r) => r.agent_id)).size;
   const u = mission.usage;
   return [
-    `# ${line(mission.title)}`, `> ${line(mission.objective)}`, MODE[mission.mode], body,
+    `# ${line(mission.title)}`, `> ${line(mission.objective)}`, tools ? `Made with ${tools}. ${patch ? 'Your project was not changed: this is a proposal.' : 'The tool read a private copy of the project.'}` : MODE[mission.mode], body,
     '---', '## What was checked',
     code.length ? `By code:\n\n${grouped(code).join('\n')}` : '',
     opinion.length ? `By another model, which is an opinion and not proof:\n\n${grouped(opinion).join('\n')}` : '',
@@ -68,6 +74,6 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
     !checks.length ? 'Nothing beyond the form of the results.' : '',
     doubts.length ? `## What is not certain\n\n${[...new Set(doubts)].map((d) => `- ${d}`).join('\n')}` : '',
     evidence.length ? `## Evidence\n\n${evidence.map((e) => `- **${e.id}** (${line(e.source)}): "${line(e.quote)}"`).join('\n')}` : '',
-    `## How it was made\n\n${tasks.size} tasks, ${agents} agents, ${u.modelCalls} model calls${mission.model ? ` with ${mission.model}` : ''}, ${u.retries} retries. ${u.promptTokens + u.completionTokens ? `${(u.promptTokens + u.completionTokens).toLocaleString('en-US')} tokens.` : ''}`.trim(),
+    `## How it was made\n\n${tasks.size} tasks, ${agents} agents, ${u.modelCalls} model calls${mission.model ? ` with ${mission.model}` : ''}${u.harnessRuns ? `, ${u.harnessRuns} ${u.harnessRuns === 1 ? 'run' : 'runs'} of ${tools}` : ''}, ${u.retries} retries. ${u.promptTokens + u.completionTokens + u.harnessTokens ? `${(u.promptTokens + u.completionTokens + u.harnessTokens).toLocaleString('en-US')} tokens.` : ''}`.trim(),
   ].filter(Boolean).join('\n\n') + '\n';
 }

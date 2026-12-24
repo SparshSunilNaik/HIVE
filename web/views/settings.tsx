@@ -4,6 +4,7 @@ import { ROLES, ROLE_IDS } from '../../src/shared/roles.ts';
 import { get, post } from '../api.ts';
 import { attempt, saveSettings, useStore } from '../store.ts';
 import { bytes, when } from '../text.ts';
+import { CodingTools, OtherPrograms } from './tools.tsx';
 import { Button, Choice, Field, Icon, NumberField, Switch } from '../ui.tsx';
 
 export function SettingsView() {
@@ -50,6 +51,7 @@ export function SettingsView() {
           <NumberField label="Tokens" min={0} max={10_000_000} value={v.budget.maxTokens} onCommit={(n) => set({ budget: { ...v.budget, maxTokens: n } })} />
           <NumberField label="Working time" unit="minutes" min={1} max={1440} value={Math.round(v.budget.maxDurationMs / 60_000)} onCommit={(n) => set({ budget: { ...v.budget, maxDurationMs: n * 60_000 } })} />
           <NumberField label="Retries" min={0} max={1000} value={v.budget.maxRetries} onCommit={(n) => set({ budget: { ...v.budget, maxRetries: n } })} />
+          <NumberField label="Runs of coding tools" min={0} max={LIMITS.harnessRuns} value={v.budget.maxHarnessRuns} onCommit={(n) => set({ budget: { ...v.budget, maxHarnessRuns: n } })} />
           <NumberField label="Changes of plan" min={0} max={10} value={v.budget.maxReplans} onCommit={(n) => set({ budget: { ...v.budget, maxReplans: n } })} />
         </div></section>
       <section><h2>Colony</h2>
@@ -60,8 +62,10 @@ export function SettingsView() {
         <Switch label="Names under all agents" checked={v.appearance.nameplates} onChange={(nameplates) => look({ nameplates })} />
         <Switch label="Soft bells" hint="A small sound when a task is done or needs you." checked={v.appearance.sound} onChange={(sound) => look({ sound })} />
       </section>
+      <CodingTools />
+      <OtherPrograms />
       <section><h2>What agents may do</h2>
-        <ul class="rules"><li><b>Never:</b> run commands or generated code, write to your folders, browse the web, or grant themselves permissions.</li><li><b>After you agree to it in a mission:</b> use a model, read the inputs of that mission, read one folder, run built-in calculations.</li><li><b>Always:</b> stop when you press "Stop all".</li></ul></section>
+        <ul class="rules"><li><b>Never:</b> write to your folders, or grant themselves permissions. HIVE merges nothing: you apply a patch yourself.</li><li><b>After you agree to it in a mission:</b> use a model, read the inputs of that mission, read one folder, run built-in calculations, hand a private copy of a folder to a coding tool, run your test command in such a copy.</li><li><b>Coding tools</b> are programs of their own. Inside the copy they can run commands. With your account, they send text to their provider.</li><li><b>Always:</b> stop when you press "Stop all".</li></ul></section>
       <section><h2>Backups</h2><p class="hint">A backup holds all missions, results and the journal. To restore one, stop HIVE and run "node src/cli.ts restore" with its name.</p>
         <Button icon="down" onClick={() => attempt(async () => { const b = await post('/backups'); setBackups([b, ...backups]); }, 'The backup was saved.')}>Back up now</Button>
         {backups.length > 0 && <ul class="history">{backups.slice(0, 8).map((b) => <li key={b.name}><code>{b.name}</code><small>{when(b.createdAt)}, {bytes(b.bytes)}</small></li>)}</ul>}</section>

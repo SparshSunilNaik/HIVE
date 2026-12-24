@@ -220,4 +220,20 @@ export const icon = (kind: Icon): Px => {
     case 'spark': return make(9, 9, (p) => { p.rect(4, 1, 1, 7, '#fff3b0').rect(1, 4, 7, 1, '#fff3b0').rect(3, 3, 3, 3, '#ffffff'); }, null);
   }
 };
+/** A small companion that shows what does the work of an agent. Own drawings, no logos of the tools. */
+export type Charm = 'claude' | 'codex' | 'pi' | 'opencode' | 'model' | 'gear';
+export const CHARMS: Record<Charm, Px> = {
+  // A round orange helper with two feelers.
+  claude: make(11, 11, (p) => { p.dots('#c8622c', [3, 1], [7, 1]).round(2, 2, 7, 7, '#ee8a4c').rect(3, 3, 3, 1, '#ffc090').rect(3, 5, 1, 2, INK).rect(7, 5, 1, 2, INK).set(5, 7, '#a8482c'); }),
+  // A badge on a ribbon.
+  codex: make(11, 11, (p) => { p.rect(4, 1, 3, 3, '#e8f4ec').round(2, 3, 7, 6, '#54b89a').rect(3, 4, 3, 1, '#a8ecd0').dots('#ffffff', [4, 6], [5, 7], [6, 6], [7, 5]); }),
+  // A purple spool of thread.
+  pi: make(11, 11, (p) => { p.rect(2, 1, 7, 2, '#cdb4f4').rect(3, 3, 5, 4, '#a884e0').rect(3, 4, 5, 1, '#8a64c8').rect(2, 7, 7, 2, '#cdb4f4').set(8, 5, '#cdb4f4').set(9, 6, '#cdb4f4'); }),
+  // A blue box with an open lid.
+  opencode: make(11, 11, (p) => { p.rect(1, 5, 9, 4, '#5a9ae0').rect(1, 5, 9, 1, '#a8d0f8').rect(2, 2, 7, 1, '#a8d0f8').rect(1, 3, 2, 1, '#5a9ae0').rect(8, 3, 2, 1, '#5a9ae0').rect(4, 7, 3, 1, '#ffffff'); }),
+  // A tiny terminal: the model of HIVE.
+  model: make(11, 11, (p) => { p.round(1, 1, 9, 7, '#e8dcd0').rect(2, 2, 7, 5, '#274858').dots('#8ce0c0', [3, 3], [4, 4], [3, 5]).rect(5, 5, 2, 1, '#8ce0c0').rect(4, 8, 3, 1, '#c8b8b0'); }),
+  gear: make(11, 11, (p) => { p.rect(4, 1, 3, 9, '#b8bccc').rect(1, 4, 9, 3, '#b8bccc').rect(2, 2, 7, 7, '#b8bccc').rect(3, 3, 3, 1, '#e8ecf4').rect(4, 4, 3, 3, '#5a5470'); }),
+};
+export const charmOf = (t: { executor: string; harness?: { id: 'claude' | 'codex' | 'pi' | 'opencode' } }): Charm | null => t.harness?.id ?? (t.executor === 'model' ? 'model' : t.executor === 'tool' || t.executor === 'command' ? 'gear' : null);
 export const blend = mix;

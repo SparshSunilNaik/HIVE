@@ -8,6 +8,7 @@ import { HARNESS_IDS, LIMITS, VERSION, type HarnessId, isTerminalMission, type C
 import { guardAvailable } from '../harness/guard.ts';
 import { HARNESSES } from '../harness/registry.ts';
 import { ROLE_IDS } from '../shared/roles.ts';
+import { clientGuide } from '../clients.ts';
 import { advise } from './advise.ts';
 import { createBackup, listBackups } from './backup.ts';
 import { eventFromRow, type Param } from './db.ts';
@@ -68,6 +69,9 @@ type Handler = (c: Call) => unknown;
 
 export interface HiveServer { server: Server; port: number; close(): Promise<void> }
 
+/** A tiny project with one failing test, to try a coding tool with. */
+const SAMPLE = join(import.meta.dirname, '../../examples/lantern-shop');
+
 /** What the settings page tells about each coding tool. */
 const aboutTools = () => HARNESS_IDS.map((h) => { const { id, label, homepage, license, install, capabilities, confinement, limits } = HARNESSES[h]; return { id, label, homepage, license, install, capabilities, confinement, limits, guard: guardAvailable() }; });
 
@@ -105,7 +109,7 @@ export async function serve(engine: Engine, o: { port: number; key: string; clie
     ['GET', new RegExp(`^/api/missions/${id}/artifacts/${id}$`), (c) => store.content(c.params[0]!, c.params[1]!)],
     ['GET', new RegExp(`^/api/missions/${id}/patch$`), (c) => patchOf(engine, c.params[0]!)],
     ['POST', /^\/api\/advise$/, async (c) => advise(db, { ...(await body<{ objective: string }>(c, ADVISE)), tools: HARNESS_IDS.filter((h) => engine.settings.harnesses[h].enabled) })],
-    ['GET', /^\/api\/harnesses$/, async () => ({ status: await engine.harnesses(), about: aboutTools() })],
+    ['GET', /^\/api\/harnesses$/, async () => ({ status: await engine.harnesses(), about: aboutTools(), sample: existsSync(SAMPLE) ? SAMPLE : null, guides: Object.fromEntries(['claude', 'codex', 'pi', 'opencode', 'other'].map((c) => [c, clientGuide(c)])) })],
     ['POST', new RegExp(`^/api/harnesses/(${HARNESS_IDS.join('|')})/check$`), async (c) => (await engine.harnesses([c.params[0] as HarnessId], true))[0]],
     ['GET', new RegExp(`^/api/missions/${id}/events$`), (c) => { store.mission(c.params[0]!); return db.all('SELECT * FROM events WHERE mission_id = ? ORDER BY seq LIMIT 60000', c.params[0]!).map(eventFromRow); }],
     ['GET', new RegExp(`^/api/missions/${id}/export$`), (c) => exportMission(c.params[0]!, c.query.get('format') ?? 'md')],

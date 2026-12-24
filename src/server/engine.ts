@@ -1414,7 +1414,7 @@ export class Engine {
 const REMOTE_DRAFT = 'To draft this plan, HIVE has to send your objective and the beginning of each document to a model server that is not on this computer. Allow it for this mission, or choose another way to work.';
 
 /** The part of a task that the journal keeps, so that a replay can draw the plan. */
-const brief = (t: Task) => ({ id: t.id, missionId: t.missionId, key: t.key, title: t.title, role: t.role, dependsOn: t.dependsOn, executor: t.executor, priority: t.priority, state: t.state, attempt: t.attempt, agentId: t.agentId, replacedBy: t.replacedBy, ...(t.verifies ? { verifies: t.verifies } : {}), ...(t.gate ? { gate: true } : {}) });
+const brief = (t: Task) => ({ id: t.id, missionId: t.missionId, key: t.key, title: t.title, role: t.role, dependsOn: t.dependsOn, executor: t.executor, priority: t.priority, state: t.state, attempt: t.attempt, agentId: t.agentId, replacedBy: t.replacedBy, ...(t.harness ? { harness: t.harness } : {}), ...(t.verifies ? { verifies: t.verifies } : {}), ...(t.gate ? { gate: true } : {}) });
 
 const firstWords = (text: string): string => { const t = text.trim().split('\n')[0]!; return t.length <= 60 ? t.replace(/[.\s]+$/, '') : `${t.slice(0, 57).replace(/\s+\S*$/, '')}…`; };
 
