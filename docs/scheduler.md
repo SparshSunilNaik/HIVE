@@ -31,7 +31,7 @@ Retries wait 0.5 s, 1 s, 2 s and so on, at most 15 s, with some variation. Retri
 | Model slots | 1 | 4 |
 | Coding tools at the same time | 1 | 3 |
 | Runs of coding tools in a mission | 6 | 60 |
-| Time for one run of a coding tool | set for each tool | |
+| Time for one run of a coding tool | 10 minutes | 30 minutes |
 | Tasks in a mission | 60 | 2,000 |
 | Model calls in a mission | 40 | your choice |
 | Tokens in a mission | 120,000 | your choice |

@@ -89,6 +89,7 @@ Agents at work, letters, clocks and check marks come from recorded events. Strol
 - [Tests](docs/testing.md)
 - [The website](docs/website.md)
 - [What is new](docs/release/1.0.0-rc.1.md)
+- [The owner's criteria, with evidence](docs/release/acceptance.md)
 - [Faults found and fixed](docs/release/findings.md)
 - [Progress and decisions](docs/PROGRESS.md)
 
