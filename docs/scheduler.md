@@ -16,7 +16,7 @@ Missions take turns by the number of tasks they have running, so a small mission
 - **A result is stored at most once.** Every attempt holds a lease. A late result from an old attempt is thrown away.
 - **Finished work survives.** Results, events and states are written in one database transaction. After a restart, running missions continue and finished tasks do not run again. This is tested by killing the process.
 
-Tasks only read, so running one again does no harm.
+Tasks only read or change a private copy, so running one again does no harm.
 
 ## Failures
 
@@ -29,6 +29,9 @@ Retries wait 0.5 s, 1 s, 2 s and so on, at most 15 s, with some variation. Retri
 | Agents in the colony | 48 | 2,000 |
 | Workers | 6 | 16 |
 | Model slots | 1 | 4 |
+| Coding tools at the same time | 1 | 3 |
+| Runs of coding tools in a mission | 6 | 60 |
+| Time for one run of a coding tool | set for each tool | |
 | Tasks in a mission | 60 | 2,000 |
 | Model calls in a mission | 40 | your choice |
 | Tokens in a mission | 120,000 | your choice |
@@ -36,6 +39,12 @@ Retries wait 0.5 s, 1 s, 2 s and so on, at most 15 s, with some variation. Retri
 | Retries in a mission | 12 | your choice |
 
 A mission checks its limits before a call. It reserves the tokens that the call may need, and pauses when they are not left. Working time counts only while at least one task of the mission runs: waiting for your approval or for free capacity costs nothing. When the time is up, running tasks stop and go back to the queue.
+
+## Coding tools
+
+A coding tool is a program of its own, with its own model calls, so it has its own slots and its own budget. HIVE cannot limit the tokens of a tool in advance. It counts what the tool reports and stops after the number of runs and the time limit. When the maker of a tool answers that the account has no capacity, the mission pauses. HIVE never changes to another account or a paid interface.
+
+A run ends together with all processes that it started: first a polite signal, then a hard one. After a crash of HIVE, the next start ends what is left and deletes the private folder.
 
 ## Pressure
 

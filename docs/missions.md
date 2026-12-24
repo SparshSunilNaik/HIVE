@@ -26,6 +26,28 @@ HIVE shows no time estimate, because it has no honest basis for one.
 | Compete | `competing` | Independent proposals, then a comparison | Decisions, search problems |
 | Teams | `hierarchical` | Small groups of readers, each with an analyst who sums up | Many documents |
 
+HIVE gives reasons for its suggestion and also says what speaks against it. The rules are fixed. They look at the length of your objective, your material, the coding tools that are on, and how your earlier missions of the same kind ended.
+
+## Examples
+
+| You want to | Choose | You add | You get |
+| --- | --- | --- | --- |
+| See how everything works | Watch the demo | nothing | A scripted festival, labelled "Simulation" |
+| Ask something about documents | Answer from documents | one or more texts | An answer in which code has found every quote |
+| Total a table | Summarise a table | a CSV file | Exact sums, computed twice |
+| Fill boxes well | Find the best way to pack | a JSON file, or the sample | The best packing found, checked against the rules |
+| Repair a mistake in a project | Change a project | a folder and a test command | A patch that passed your tests, or an honest "disputed" |
+| Hear what could be better in a project | Review a project | a folder | Remarks. Code has checked that each quoted line exists |
+
+To try a change without risk, choose **Change a project** and "Use the sample project". It is `examples/lantern-shop`, a shop with one wrong comparison and a test that notices it.
+
+From a terminal:
+
+```sh
+./hive mission create "Ten lanterns should already get the lower price. Correct it with the smallest change." \
+  --template change --folder "$PWD/examples/lantern-shop" --test "node --test" --tool claude
+```
+
 ## While it runs
 
 - **Pause** lets running tasks finish and starts nothing new. **Resume** continues.
@@ -41,6 +63,7 @@ A finished mission opens on its result. **Plan** shows every task with its attem
 | Outcome | Meaning |
 | --- | --- |
 | Verified by code | Code computed the result a second time, or checked it against the rules. |
+| Tested | The change fits your project, and your test command passed with it. That shows only what the tests cover. |
 | Evidence checked | Code found every quote in your sources. A model still wrote the conclusions. |
 | Reviewed by a model | Another model call judged it. That is an opinion, not proof. |
 | Not verified | Only the form was checked. |
