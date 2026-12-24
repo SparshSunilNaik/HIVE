@@ -2,13 +2,13 @@ import { HARNESS_IDS, type HarnessId } from '../src/shared/contracts.ts';
 import { HARNESSES } from '../src/harness/registry.ts';
 
 /** Facts about each coding tool, kept next to the documents. See docs/integrations.md. */
-export interface Tested { version: string; verified: 'yes' | 'partly'; note: string }
+export interface Tested { version: string; described: [number, number] }
 export interface SiteData {
   /** The name of the license once the owner has chosen one. Until then the page says nothing about it. */
   license: string | null;
   repository: string;
   tested: Record<HarnessId, Tested>;
-  results: { computer: string; suites: Record<string, { model: string | null; repeats: number; results: { id: string; label: string; note: string; wallMs: number; correct: number; jobs: number; tokens: number; workers: number; agents: number }[] }> };
+  results: { computer: string; suites: Record<string, { model: string | null; repeats: number; results: { id: string; label: string; note: string; wallMs: number; correct: number; jobs: number; tokens: number; workers: number; agents: number; toolRuns?: number }[] }> };
   festival: { recorded: string; mission: { title: string }; agents: { role: string; name: string }[]; events: { type: string; agentId: string | null; data: any }[] };
 }
 
@@ -45,7 +45,8 @@ export function page(d: SiteData): string {
   const by = (list: typeof primes, id: string) => list.find((r) => r.id === id)!;
   const faster = (by(primes, 'one').wallMs / by(primes, 'medium').wallMs).toFixed(1);
   const kinds = Object.fromEntries(['task.succeeded', 'task.retry', 'message.delivered', 'verification.recorded'].map((k) => [k, d.festival.events.filter((e) => e.type === k).length]));
-  const mark = { yes: 'Yes', partly: 'Partly' } as const;
+  const repairs = s.coding?.results ?? [];
+  const repair = (label: string): string => { const r = repairs.find((x) => x.label === label); return !r ? 'Not tried' : r.correct ? `Yes, in ${seconds(r.wallMs)}` : `No, ${r.toolRuns} ${r.toolRuns === 1 ? 'try' : 'tries'} in ${seconds(r.wallMs)}`; };
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -118,8 +119,8 @@ export function page(d: SiteData): string {
 <section class="workshop" id="tools" aria-labelledby="tools-title">
   <div class="wrap"><h2 id="tools-title">Works with the coding tools you have</h2>
   <p class="sub">An agent can hand a task to a coding tool. The tool changes a private copy of your project, your tests decide, and you get a patch. In the other direction, these tools can plan missions in HIVE. You start them.</p>
-  <div class="scroll" role="region" aria-label="Coding tools" tabindex="0"><table><thead><tr><th scope="col">Tool</th><th scope="col">Works for HIVE</th><th scope="col">Can use HIVE</th><th scope="col">Repaired a small bug with a small local model</th></tr></thead><tbody>${HARNESS_IDS.map((h) => { const t = d.tested[h]; return `<tr><th scope="row"><img src="charm-${h}.png" alt="" width="33" height="33"> ${HARNESSES[h].label} <small>${esc(t.version)}</small></th><td>Yes</td><td>Yes, over MCP</td><td class="${t.verified}">${mark[t.verified]}. ${esc(t.note)}</td></tr>`; }).join('')}</tbody></table></div>
-  <p class="fine">Tested on macOS with the versions shown. Runs with a paid account were not tested. The names belong to their owners, who have nothing to do with HIVE. The little helpers are our own drawings.</p></div>
+  <div class="scroll" role="region" aria-label="Coding tools" tabindex="0"><table><thead><tr><th scope="col">Tool</th><th scope="col">Takes work from HIVE</th><th scope="col">Uses HIVE over MCP</th><th scope="col">Made a described change, real model</th><th scope="col">Found a bug by itself, real model</th></tr></thead><tbody>${HARNESS_IDS.map((h) => `<tr><th scope="row"><img src="charm-${h}.png" alt="" width="33" height="33"> ${HARNESSES[h].label} <small>${esc(d.tested[h].version)}</small></th><td>Yes, scripted test</td><td>Yes, scripted test</td><td>${d.tested[h].described[0]} of ${d.tested[h].described[1]} attempts</td><td>${repair(HARNESSES[h].label)}</td></tr>`).join('')}</tbody></table></div>
+  <p class="fine">In a scripted test, the real program runs and a script plays the model. In the last two columns ${s.coding?.model ? `the small model ${esc(s.coding.model)}` : 'a small model'} on the same computer did the thinking. It can carry out a change, but did not find a bug by itself. This is about the connection and not about how good a tool is. Tested on macOS with the versions shown. Nothing was tested with a paid account. The names belong to their owners, who have nothing to do with HIVE. The little helpers are our own drawings.</p></div>
 </section>
 
 <section class="looks" aria-labelledby="looks-title">
