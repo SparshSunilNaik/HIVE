@@ -50,6 +50,10 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
     if (t.state === 'failed' && t.optional) doubts.push(`"${t.title}" failed, so its part is missing.`);
     if (t.replacedBy && t.state === 'succeeded' && !t.verifies) doubts.push(`"${t.title}" was rejected once and redone.`);
   }
+  for (const cut of db.all("SELECT task_id, data FROM events WHERE mission_id = ? AND type = 'task.context_cut' ORDER BY seq", mission.id)) {
+    const t = tasks.get(cut.task_id);
+    if (t && !t.replacedBy) doubts.push(`"${line(t.title)}" saw only the beginning of: ${(JSON.parse(cut.data).parts as string[]).map(line).join(', ')}.`);
+  }
   for (const v of checks) if (v.verdict !== 'pass') doubts.push(`${line(v.check)}: ${line(v.detail)}`);
 
   const agents = new Set(db.all('SELECT DISTINCT a.agent_id FROM attempts a JOIN tasks t ON t.id = a.task_id WHERE t.mission_id = ?', mission.id).map((r) => r.agent_id)).size;

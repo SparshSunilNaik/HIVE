@@ -35,7 +35,7 @@ Retries wait 0.5 s, 1 s, 2 s and so on, at most 15 s, with some variation. Retri
 | Working time of a mission | 30 minutes | your choice |
 | Retries in a mission | 12 | your choice |
 
-A mission checks its limits before a call, and pauses instead of going over them.
+A mission checks its limits before a call. It reserves the tokens that the call may need, and pauses when they are not left. Working time counts only while at least one task of the mission runs: waiting for your approval or for free capacity costs nothing. When the time is up, running tasks stop and go back to the queue.
 
 ## Pressure
 

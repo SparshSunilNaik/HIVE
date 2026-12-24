@@ -10,12 +10,13 @@ export class Governor {
   memoryPressure: Runtime['measured']['memoryPressure'] = 'unknown';
   private highSince: number | null = null;
 
-  sample(now = Date.now()): void {
+  sample(maxLoadPercent: number, now = Date.now()): void {
     if (now - this.lastSample < 2000) return;
     const cpu = cpuTimes();
     const total = cpu.total - this.lastCpu.total;
     // A gap means HIVE was idle. The average over that time says nothing about now.
-    if (total > 0 && now - this.lastSample < 10_000) this.loadPercent = Math.round(100 * (1 - (cpu.idle - this.lastCpu.idle) / total));
+    if (total > 0 && now - this.lastSample < 10_000) this.loaded(Math.round(100 * (1 - (cpu.idle - this.lastCpu.idle) / total)), maxLoadPercent, now);
+    else this.idle();
     this.lastCpu = cpu;
     this.lastSample = now;
     if (platform() === 'darwin') {
@@ -26,15 +27,19 @@ export class Governor {
     }
   }
 
+  /** Notes a measured load, and since when it has been above the limit. */
+  loaded(percent: number, maxLoadPercent: number, now = Date.now()): void {
+    this.loadPercent = percent;
+    if (percent > maxLoadPercent) this.highSince ??= now;
+    else this.highSince = null;
+  }
+
   /** The reason to start nothing new, or null. */
   hold(settings: Settings, now = Date.now()): string | null {
     if (!settings.pauseOnPressure) return null;
     if (this.memoryPressure === 'critical' || this.memoryPressure === 'warn') return 'This computer is low on memory. New tasks wait until it recovers.';
-    if (this.loadPercent !== null && this.loadPercent > settings.maxLoadPercent) {
-      this.highSince ??= now;
-      // Short peaks are normal. Only lasting load holds work back.
-      if (now - this.highSince > 8000) return `The processor has been above ${settings.maxLoadPercent}% for a while. New tasks wait until it calms down.`;
-    } else this.highSince = null;
+    // Short peaks are normal. Only lasting load holds work back.
+    if (this.highSince !== null && now - this.highSince > 8000) return `The processor has been above ${settings.maxLoadPercent}% for a while. New tasks wait until it calms down.`;
     return null;
   }
 

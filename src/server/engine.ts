@@ -34,6 +34,8 @@ interface Running {
   lastBeat: number; stallMs: number;
   /** The attempt was stopped from outside and does not count against the task. */
   interrupted: boolean;
+  /** Reserved for a model call until its true use is known. */
+  tokens: number;
 }
 interface Resident { agent: Agent; busy: boolean; lastUsed: number }
 interface Outcome1 { produced: Produced; model: string | null; tokens: { prompt: number; completion: number } | null }
@@ -239,7 +241,12 @@ export class Engine {
     const drafted: Plan = template?.demo
       ? { strategy: template.strategy, mode: 'simulation', tasks: template.id === 'demo-rush' ? rush(plan.seed) : festival(), note: 'A scripted demonstration. No model runs. Everything you see still goes through the real scheduler.' }
       : buildPlan(plan);
-    const model = drafted.tasks.some((t) => t.executor === 'model') ? await this.pickModel() : null;
+    const calls = drafted.tasks.filter((t) => t.executor === 'model').length;
+    // Long documents need many readers. Better to say so now than to stop halfway.
+    if (plan.inputs.length && calls > budget.maxModelCalls && ['map_reduce', 'hierarchical'].includes(drafted.strategy)) {
+      throw new HiveError('invalid_plan', `Reading all of this takes ${drafted.tasks.length} tasks and at least ${calls} model calls, but the budget allows ${budget.maxTasks} tasks and ${budget.maxModelCalls} calls. Raise the budget, or use fewer or shorter documents.`);
+    }
+    const model = calls ? await this.pickModel() : null;
     return this.db.tx(() => {
       const mission = this.insert({ title, request: plan, budget, model, state: 'planned', strategy: drafted.strategy, mode: drafted.mode, options: template?.id === 'demo-rush' ? { pressure: { after: 45, ms: 4000 } } : {} });
       this.attachPlan(mission.id, drafted, plan);
@@ -306,7 +313,7 @@ export class Engine {
       const size = this.db.get<{ n: number }>('SELECT count(*) AS n FROM tasks WHERE mission_id = ?', id)!.n;
       if (queued + size > this.settings.maxQueued) throw new HiveError('limit_exceeded', `The queue already holds ${queued} tasks. Wait until some have finished.`);
       const now = Date.now();
-      this.store.patchMission(id, { state: 'running', granted_scopes: JSON.stringify(m.requiredScopes), started_at: now, running_since: now });
+      this.store.patchMission(id, { state: 'running', granted_scopes: JSON.stringify(m.requiredScopes), started_at: now });
       this.db.event('mission.started', { mission: id }, { scopes: m.requiredScopes });
       this.promote(id);
     });
@@ -318,9 +325,7 @@ export class Engine {
     this.db.tx(() => {
       const row = this.store.missionRow(id);
       if (row.state !== 'running') throw new HiveError('invalid_state', `This mission is ${row.state}, so it cannot be paused.`);
-      const usage = JSON.parse(row.usage);
-      usage.activeMs += Date.now() - row.running_since;
-      this.store.patchMission(id, { state: 'paused', running_since: null, usage: JSON.stringify(usage), error: reason });
+      this.store.patchMission(id, { state: 'paused', error: reason });
       this.db.event('mission.paused', { mission: id }, { reason });
     });
     const paused = this.store.mission(id);
@@ -335,10 +340,10 @@ export class Engine {
       const m = this.store.mission(id);
       if (m.state !== 'paused') throw new HiveError('invalid_state', `This mission is ${m.state}, so it cannot be resumed.`);
       if (this.halted) throw new HiveError('invalid_state', 'The emergency stop is on. Release it first.');
-      const modelNext = this.db.get("SELECT 1 FROM tasks WHERE mission_id = ? AND executor = 'model' AND state IN ('ready', 'retry_wait') LIMIT 1", id);
-      const over = overBudget(m, modelNext ? 'model' : 'system');
+      const modelNext = this.db.get("SELECT * FROM tasks WHERE mission_id = ? AND executor = 'model' AND state IN ('ready', 'retry_wait') ORDER BY priority DESC, ord LIMIT 1", id);
+      const over = overBudget(m, modelNext ? 'model' : 'system') ?? (modelNext ? tokensShort(m, this.foresee(modelNext)) : null);
       if (over) throw new HiveError('limit_exceeded', `${over} Raise the budget first.`);
-      this.store.patchMission(id, { state: 'running', running_since: Date.now(), error: null });
+      this.store.patchMission(id, { state: 'running', error: null });
       this.db.event('mission.resumed', { mission: id });
     });
     // Everything may have finished while the mission was paused.
@@ -351,15 +356,14 @@ export class Engine {
     this.db.tx(() => {
       const row = this.store.missionRow(id);
       if (isTerminalMission(row.state)) throw new HiveError('invalid_state', `This mission is already ${row.state}.`);
-      const usage = JSON.parse(row.usage);
-      if (row.running_since) usage.activeMs += Date.now() - row.running_since;
       const now = Date.now();
+      this.stopClock(id);
       for (const t of this.db.all("SELECT id, agent_id FROM tasks WHERE mission_id = ? AND state NOT IN ('succeeded', 'failed', 'cancelled', 'blocked')", id)) {
         this.db.run("UPDATE tasks SET state = 'cancelled', lease = NULL, finished_at = ? WHERE id = ?", now, t.id);
         this.db.run("UPDATE attempts SET state = 'cancelled', finished_at = ? WHERE task_id = ? AND state = 'running'", now, t.id);
         this.db.event('task.cancelled', { mission: id, task: t.id, agent: this.running.get(t.id)?.agentId ?? null });
       }
-      this.store.patchMission(id, { state: 'cancelled', finished_at: now, running_since: null, usage: JSON.stringify(usage) });
+      this.store.patchMission(id, { state: 'cancelled', finished_at: now });
       this.db.event('mission.cancelled', { mission: id });
     });
     this.planning.get(id)?.abort(new HiveError('cancelled', 'The mission was cancelled.'));
@@ -494,11 +498,11 @@ export class Engine {
         lost.push({ id: row.id, row });
       }
       const waiting = this.db.run("UPDATE tasks SET state = 'ready', retry_at = NULL WHERE state = 'retry_wait'");
-      for (const m of this.db.all("SELECT id, running_since FROM missions WHERE state = 'running'")) {
+      for (const m of this.db.all('SELECT id, running_since FROM missions WHERE running_since IS NOT NULL')) {
         // Count the time until the last recorded event, not the time HIVE was off.
         const last = this.db.get<{ at: number | null }>('SELECT max(at) AS at FROM events WHERE mission_id = ?', m.id)?.at ?? m.running_since;
         this.store.addUsage(m.id, { activeMs: Math.max(0, last - m.running_since) });
-        this.store.patchMission(m.id, { running_since: Date.now() });
+        this.store.patchMission(m.id, { running_since: null });
       }
       for (const m of this.db.all("SELECT id FROM missions WHERE state = 'planning'")) {
         this.store.patchMission(m.id, { state: 'failed', error: 'HIVE stopped while the plan was being drafted. Create the mission again.', finished_at: Date.now() });
@@ -557,22 +561,51 @@ export class Engine {
       if (this.activeModel() < limits.model) void this.draftPlan(m.id);
     }
     const queue = missions.filter((m) => m.state === 'running' && !(this.simHold.get(m.id)! > Date.now()));
+    // Missions whose running calls may use up the remaining tokens. They wait for the true numbers.
+    const saving = new Set<string>();
     while (queue.length && this.running.size < limits.workers) {
       // Fair share: the mission with the fewest running tasks goes first, then the one served longest ago.
       queue.sort((a, b) => (active.get(a.id) ?? 0) - (active.get(b.id) ?? 0) || (this.served.get(a.id) ?? 0) - (this.served.get(b.id) ?? 0));
       const m = queue[0]!;
       const budget: Budget = JSON.parse(m.budget);
-      const noModel = this.activeModel() >= limits.model;
+      const noModel = this.activeModel() >= limits.model || saving.has(m.id);
       const noTools = [...this.running.values()].filter((r) => r.kind === 'tool').length >= limits.tools;
       const row = (active.get(m.id) ?? 0) >= budget.maxParallel ? undefined
         : this.db.get(`SELECT * FROM tasks WHERE mission_id = ? AND state = 'ready' ${noModel ? "AND executor != 'model'" : ''} ${noTools ? "AND executor != 'tool'" : ''} ORDER BY priority DESC, ord LIMIT 1`, m.id);
       if (!row) { queue.shift(); continue; }
-      const over = overBudget(this.store.mission(m.id), row.executor);
+      const mission = this.store.mission(m.id);
+      const tokens = row.executor === 'model' ? this.foresee(row) : 0;
+      const reserved = [...this.running.values()].reduce((sum, r) => sum + (r.missionId === m.id ? r.tokens : 0), 0);
+      const over = overBudget(mission, row.executor) ?? (tokens ? tokensShort(mission, tokens) : null);
       if (over) { this.pause(m.id, over); queue.shift(); continue; }
-      if (!this.claim(row, budget)) { queue.shift(); continue; }
+      if (tokens && reserved && tokensShort(mission, tokens + reserved)) { saving.add(m.id); continue; }
+      if (!this.claim(row, budget, tokens)) { queue.shift(); continue; }
       active.set(m.id, (active.get(m.id) ?? 0) + 1);
       this.served.set(m.id, ++this.clock);
     }
+  }
+
+  /** Tokens that a model call may use: the text it gets, as an estimate, and the longest answer it may give. */
+  private foresee(row: Record<string, any>): number {
+    const spec: TaskSpec = JSON.parse(row.spec);
+    const size = (sql: string, ...params: string[]) => this.db.get<{ n: number | null }>(sql, ...params)?.n ?? 0;
+    let context = size('SELECT sum(a.bytes) AS n FROM deps d JOIN tasks t ON t.id = d.needs JOIN artifacts a ON a.id = t.artifact_id WHERE d.task_id = ?', row.id);
+    if (spec.range) context += spec.range[1] - spec.range[0];
+    else for (const name of spec.inputs ?? []) context += size('SELECT bytes AS n FROM artifacts WHERE mission_id = ? AND name = ? ORDER BY version DESC LIMIT 1', row.mission_id, `input/${name}`);
+    const m = this.store.missionRow(row.mission_id);
+    const fixed = 1200 + ROLES[spec.role].prompt.length + m.objective.length + m.constraints.length + spec.description.length;
+    return Math.ceil((Math.min(context, ROLES[spec.role].contextChars) + fixed) / 4) + this.settings.outputTokens;
+  }
+
+  /** The working time of a mission runs while at least one of its tasks does. Waiting for the owner or for capacity is free. */
+  private startClock(missionId: string): void {
+    this.db.run('UPDATE missions SET running_since = ? WHERE id = ? AND running_since IS NULL', Date.now(), missionId);
+  }
+  private stopClock(missionId: string): void {
+    const since = this.db.get<{ s: number | null }>('SELECT running_since AS s FROM missions WHERE id = ?', missionId)?.s;
+    if (!since) return;
+    this.store.addUsage(missionId, { activeMs: Math.max(0, Date.now() - since) });
+    this.store.patchMission(missionId, { running_since: null });
   }
 
   /** Holds back new tasks for a reason outside the engine, such as a measurement. */
@@ -603,7 +636,7 @@ export class Engine {
     return fallback ? { resident: fallback, standIn: true } : null;
   }
 
-  private claim(row: Record<string, any>, budget: Budget): boolean {
+  private claim(row: Record<string, any>, budget: Budget, tokens: number): boolean {
     const chosen = this.choose(row.role, row.mission_id, row.agent_id, budget.maxAgents);
     if (!chosen) return false;
     const { resident, standIn } = chosen;
@@ -615,6 +648,7 @@ export class Engine {
     this.db.tx(() => {
       if (!this.db.run("UPDATE tasks SET state = 'running', attempt = ?, lease = ?, agent_id = ?, started_at = ?, error = NULL WHERE id = ? AND state = 'ready'", attempt, lease, agentId, now, row.id)) throw new HiveError('conflict', 'The task was taken already.');
       this.db.run("INSERT INTO attempts (task_id, attempt, lease, agent_id, state, started_at) VALUES (?, ?, ?, ?, 'running', ?)", row.id, attempt, lease, agentId, now);
+      this.startClock(row.mission_id);
       this.db.event('task.assigned', { mission: row.mission_id, task: row.id, agent: agentId }, { attempt, title: spec.title, ...(standIn ? { standIn } : {}) });
       this.deliverContext(row, spec, agentId, attempt, budget);
       this.db.event('task.started', { mission: row.mission_id, task: row.id, agent: agentId }, { attempt, executor: spec.executor, waited: row.ready_at ? now - row.ready_at : 0 });
@@ -623,7 +657,7 @@ export class Engine {
     resident.lastUsed = ++this.clock;
     this.crew(row.mission_id).add(agentId);
     const running: Running = {
-      taskId: row.id, missionId: row.mission_id, agentId, lease, kind: spec.executor, controller: new AbortController(), lastBeat: now, interrupted: false,
+      taskId: row.id, missionId: row.mission_id, agentId, lease, kind: spec.executor, controller: new AbortController(), lastBeat: now, interrupted: false, tokens,
       stallMs: spec.executor === 'model' ? this.options.modelStallMs ?? 120_000 : spec.executor === 'simulated' ? this.options.simStallMs ?? 2500 : Infinity,
     };
     this.running.set(row.id, running);
@@ -690,6 +724,7 @@ export class Engine {
     const resident = this.residents.get(r.agentId);
     if (resident) resident.busy = false;
     try {
+      if (![...this.running.values()].some((other) => other.missionId === r.missionId)) this.stopClock(r.missionId);
       this.settle(spec, r, outcome, failure, records);
       this.finishIfDone(r.missionId);
     } catch (error) {
@@ -978,11 +1013,10 @@ export class Engine {
     this.db.tx(() => {
       const done = this.db.get("SELECT 1 FROM artifacts WHERE mission_id = ? AND kind = 'deliverable'", id);
       const failed = this.db.get("SELECT error, spec FROM tasks WHERE mission_id = ? AND state = 'failed' AND replaced_by IS NULL AND coalesce(json_extract(spec, '$.optional'), 0) != 1 ORDER BY finished_at LIMIT 1", id);
-      const usage = JSON.parse(row.usage);
-      usage.activeMs += Date.now() - row.running_since;
+      this.stopClock(id);
       const outcome = done ? judge(this.store, id) : null;
       const error = done ? null : failed ? `"${JSON.parse(failed.spec).title}" failed: ${failed.error}` : 'The mission ended without a deliverable.';
-      this.store.patchMission(id, { state: done ? 'completed' : 'failed', outcome, error, usage: JSON.stringify(usage), running_since: null, finished_at: Date.now() });
+      this.store.patchMission(id, { state: done ? 'completed' : 'failed', outcome, error, finished_at: Date.now() });
       if (done) this.message(id, 'completion', { summary: 'The deliverable is ready.' });
       this.db.event(done ? 'mission.completed' : 'mission.failed', { mission: id }, done ? { outcome } : { error });
     });
@@ -1024,6 +1058,8 @@ export class Engine {
         if (limit) break;
         const spec = { role: 'planner' as const, title: 'Draft the plan', description: 'Break the objective into 2 to 5 tasks. Give each a short id. Researchers collect facts, analysts examine and compare, developers work out solutions. Checking and writing the final answer are added for you: do not include them.', output: 'plan' as const };
         const { system, prompt } = buildPrompt(mission, spec, inputs.map((i) => ({ name: i.name, content: i.text.slice(0, 1500) })), feedback, null);
+        limit = tokensShort(this.store.mission(id), estimateTokens(system + prompt) + this.settings.outputTokens);
+        if (limit) break;
         const answer = await this.call(id, { model: this.settings.roleModels.planner || mission.model!, system, prompt, schema: toJsonSchema(OUTPUT_SCHEMAS.plan), schemaName: 'plan', maxTokens: this.settings.outputTokens, contextTokens: this.settings.contextTokens, temperature: attempt ? 0.5 : 0.2, seed: mission.seed % 2 ** 31, keepAlive: effectiveLimits(this.settings).keepAlive }, controller.signal, () => undefined);
         try {
           const drafted = buildPlan(request, readAnswer(answer.text, { output: 'plan' }) as ModelPlan);
@@ -1075,7 +1111,13 @@ export class Engine {
     if (this.watchdog || this.stopping) return;
     this.watchdog = setInterval(() => {
       const now = Date.now();
-      this.governor.sample(now);
+      this.governor.sample(this.settings.maxLoadPercent, now);
+      for (const id of new Set([...this.running.values()].map((r) => r.missionId))) {
+        const over = overTime(this.store.mission(id));
+        if (!over) continue;
+        for (const r of this.running.values()) if (r.missionId === id && !r.controller.signal.aborted) { r.interrupted = true; r.controller.abort(new HiveError('cancelled', over)); }
+        if (this.store.missionRow(id).state === 'running') this.pause(id, over);
+      }
       for (const r of this.running.values()) {
         if (now - r.lastBeat > r.stallMs && !r.controller.signal.aborted) {
           this.db.event('task.stalled', { mission: r.missionId, task: r.taskId, agent: r.agentId }, { silentMs: now - r.lastBeat });
@@ -1089,7 +1131,10 @@ export class Engine {
   private stopWatchdog(): void { if (this.watchdog) clearInterval(this.watchdog); this.watchdog = null; }
 
   /** Nothing runs any more. The model server frees the model by itself when its keep-alive time ends. */
-  private quiet(): void { this.governor.idle(); }
+  private quiet(): void {
+    // Between two tasks of a mission nothing runs for a moment. That does not make the computer less busy.
+    if (!this.db.get("SELECT 1 FROM missions WHERE state IN ('running', 'planning') LIMIT 1")) this.governor.idle();
+  }
   private get usedModels(): Set<string> {
     return new Set(this.db.all<{ model: string }>('SELECT DISTINCT model FROM tasks WHERE model IS NOT NULL AND finished_at > ?', Date.now() - 600_000).map((r) => r.model));
   }
@@ -1119,12 +1164,26 @@ function clampBudget(b: Budget): Budget {
   };
 }
 
+function overTime({ usage, budget }: Mission): string | null {
+  if (usage.activeMs < budget.maxDurationMs) return null;
+  const minutes = budget.maxDurationMs / 60_000;
+  return `The mission reached its limit of ${minutes < 2 ? `${Math.round(minutes * 60)} seconds` : `${Math.round(minutes)} minutes`} of working time.`;
+}
+
+/** Whether the tokens that are left cover a model call that may need this many. */
+function tokensShort({ usage, budget }: Mission, need: number): string | null {
+  const left = budget.maxTokens - usage.promptTokens - usage.completionTokens;
+  if (need <= left) return null;
+  return `The next model call may need ${need.toLocaleString('en-US')} tokens, and ${Math.max(0, left).toLocaleString('en-US')} of the ${budget.maxTokens.toLocaleString('en-US')} tokens for this mission are left.`;
+}
+
 /** Which limit a mission has reached, in words, or null. */
 function overBudget(m: Mission, next: ExecutorKind = 'system'): string | null {
   const { usage: u, budget: b } = m;
   if (next === 'model' && u.modelCalls >= b.maxModelCalls) return `The mission used its ${b.maxModelCalls} model calls.`;
   if (next === 'model' && u.promptTokens + u.completionTokens >= b.maxTokens) return `The mission used its ${b.maxTokens.toLocaleString('en-US')} tokens.`;
-  if (u.activeMs >= b.maxDurationMs) return `The mission reached its time limit of ${Math.round(b.maxDurationMs / 60_000)} minutes.`;
+  const time = overTime(m);
+  if (time) return time;
   if (u.outputBytes >= b.maxOutputBytes) return 'The mission reached its limit for stored results.';
   return null;
 }

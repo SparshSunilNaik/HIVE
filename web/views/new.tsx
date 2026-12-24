@@ -94,7 +94,8 @@ export function NewMission({ template }: { template: string | null }) {
         <Switch label="Ask me before the final text is written" checked={gateFinal} onChange={setGate} />
         <div class="grid">
           <NumberField label="Tasks at once" min={1} max={LIMITS.workers} value={budget.maxParallel ?? s.settings!.budget.maxParallel} onCommit={(n) => setBudget({ ...budget, maxParallel: n })} />
-          {live && <><NumberField label="Model calls" min={1} max={2000} value={budget.maxModelCalls ?? s.settings!.budget.maxModelCalls} onCommit={(n) => setBudget({ ...budget, maxModelCalls: n })} />
+          {live && <><NumberField label="Tasks in the plan" min={1} max={LIMITS.tasksPerMission} value={budget.maxTasks ?? s.settings!.budget.maxTasks} onCommit={(n) => setBudget({ ...budget, maxTasks: n })} />
+          <NumberField label="Model calls" min={1} max={2000} value={budget.maxModelCalls ?? s.settings!.budget.maxModelCalls} onCommit={(n) => setBudget({ ...budget, maxModelCalls: n })} />
           <NumberField label="Tokens" min={1000} max={10_000_000} value={budget.maxTokens ?? s.settings!.budget.maxTokens} onCommit={(n) => setBudget({ ...budget, maxTokens: n })} /></>}
           <NumberField label="Working time" unit="minutes" min={1} max={1440} value={Math.round((budget.maxDurationMs ?? s.settings!.budget.maxDurationMs) / 60_000)} onCommit={(n) => setBudget({ ...budget, maxDurationMs: n * 60_000 })} />
         </div></details>}

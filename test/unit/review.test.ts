@@ -115,7 +115,8 @@ test('a mission goes on when its whole crew has left the colony', async (t) => {
 
 test('tokens of a cut-off answer count against the budget', async (t) => {
   const { engine } = setup(t, { reply: () => ({ error: new HiveError('invalid_output', 'The model reached its output limit before it finished.', { promptTokens: 700, completionTokens: 400 }) }) });
-  const m = launch(engine, [modelTask('a'), fileTask(['a'])], { maxTokens: 1000 });
+  // Enough for one call, but after its 1,100 tokens not for a second one.
+  const m = launch(engine, [modelTask('a'), fileTask(['a'])], { maxTokens: 2000 });
   await until(() => engine.store.mission(m.id).state === 'paused');
   assert.equal(engine.store.mission(m.id).usage.promptTokens, 700);
   assert.equal(engine.store.mission(m.id).usage.modelCalls, 1);

@@ -1,5 +1,6 @@
 import type { CheckSpec, MissionInput, MissionMode, OutputSchemaId, RoleId, StrategyId, TaskSpec } from '../shared/contracts.ts';
 import { hash32, rng } from '../shared/random.ts';
+import { ROLES } from '../shared/roles.ts';
 import { arithmeticIn } from '../tools/calc.ts';
 import { parseCsv } from '../tools/csv.ts';
 import { listFiles } from '../tools/files.ts';
@@ -73,6 +74,12 @@ export function acceptanceChecks(acceptance: string[]): { checks: CheckSpec[]; j
   return { checks, judged };
 }
 
+/** The checks of a final text. A short word limit must not collide with the minimum length. */
+const textChecks = (checks: CheckSpec[]): CheckSpec[] => {
+  const words = Math.min(...checks.flatMap((c) => (c.kind === 'max_words' ? [c.value] : [])));
+  return [{ kind: 'min_chars', value: Math.min(80, words * 2) }, ...checks];
+};
+
 /** A cautious suggestion. Small questions get one agent, not a swarm. */
 export function suggestStrategy(objective: string, inputs: MissionInput[]): StrategyId {
   if (arithmeticIn(objective)) return 'direct';
@@ -95,7 +102,8 @@ function documents(request: PlanRequest, grouped: boolean): TaskSpec[] {
   if (!request.inputs.length) throw new HiveError('invalid_plan', 'This strategy divides supplied text between agents. Add at least one document, or choose another strategy.');
   const names = request.inputs.map((i) => i.name);
   const total = request.inputs.reduce((s, i) => s + i.text.length, 0);
-  const size = Math.max(5000, Math.ceil(total / 24));
+  // A part never exceeds what a reader can see. Longer documents get more readers, not less attention.
+  const size = Math.min(ROLES.researcher.contextChars - 500, Math.max(5000, Math.ceil(total / 24)));
   const parts = request.inputs.flatMap((i) => splitText(i.text, size).map(([start, end]) => ({ input: i.name, start, end })));
   const { checks, judged } = acceptanceChecks(request.acceptance);
   const many = new Map<string, number>();
@@ -126,7 +134,7 @@ function documents(request: PlanRequest, grouped: boolean): TaskSpec[] {
     tasks.push(model('weigh', 'Weigh the evidence', 'analyst', 'Say what the evidence shows about the objective, where it conflicts and what is missing. Refer to evidence by its number, such as [F1].', ['evidence'], { priority: 6 }));
   }
   tasks.push(
-    model('write', 'Write the answer', 'synthesizer', 'Write the answer to the objective for the reader. After every statement that rests on evidence, cite it by number, such as [F1]. Use only numbers from the evidence list. Use short sections.', ['evidence', ...leads], { checks: [{ kind: 'min_chars', value: 80 }, ...checks], gate: request.gateFinal, priority: 7 }),
+    model('write', 'Write the answer', 'synthesizer', 'Write the answer to the objective for the reader. After every statement that rests on evidence, cite it by number, such as [F1]. Use only numbers from the evidence list. Use short sections.', ['evidence', ...leads], { checks: textChecks(checks), gate: request.gateFinal, priority: 7 }),
     tool('citations', 'Check the citations', 'verifier', 'check_citations', {}, ['evidence', 'write'], { verifies: 'write', priority: 8 }),
   );
   const ends = ['write', 'evidence', 'citations'];
@@ -213,7 +221,7 @@ function pipeline(request: PlanRequest): TaskSpec[] {
     model('gather', 'Set out what is known', 'researcher', `List the facts, requirements and unknowns that matter for the objective.${inputs.length ? ' Take the facts from the supplied material.' : ' No sources were supplied, so mark anything you recall as unconfirmed.'}`, [], { inputs }),
     model('draft', 'Draft a solution', 'developer', 'Propose a concrete answer to the objective, based on the notes.', ['gather']),
     model('review', 'Challenge the draft', 'critic', 'Look for errors, unsupported statements and missed requirements in the draft.', ['gather', 'draft'], { output: 'critique', expected: 'A verdict with the problems found', checks: [], priority: 6 }),
-    model('write', 'Write the final version', 'synthesizer', 'Write the final answer. Fix the problems the reviewer found.', ['draft', 'review'], { checks: [{ kind: 'min_chars', value: 80 }, ...checks], gate: request.gateFinal, priority: 7 }),
+    model('write', 'Write the final version', 'synthesizer', 'Write the final answer. Fix the problems the reviewer found.', ['draft', 'review'], { checks: textChecks(checks), gate: request.gateFinal, priority: 7 }),
     finalReview('write', request, judged),
     file(['write', 'accept']),
   ];
@@ -232,7 +240,7 @@ function competing(request: PlanRequest): TaskSpec[] {
   return [
     ...ANGLES.map(([name, hint], i) => model(keys[i]!, `Propose ${name}`, 'developer', `Propose one answer to the objective. ${hint} State its main weakness. Other agents work on their own proposals: do not guess theirs.`, [], { inputs })),
     model('judge', 'Compare the proposals', 'critic', 'Compare the proposals for the objective. The verdict is "pass" when at least one is workable. List the main weakness of each proposal.', keys, { output: 'critique', expected: 'A verdict with the weaknesses', checks: [], priority: 6 }),
-    model('write', 'Write the recommendation', 'synthesizer', 'Recommend one proposal, or a combination. Show how the proposals differ in a short table and explain the choice.', [...keys, 'judge'], { checks: [{ kind: 'min_chars', value: 80 }, ...checks], gate: request.gateFinal, priority: 7 }),
+    model('write', 'Write the recommendation', 'synthesizer', 'Recommend one proposal, or a combination. Show how the proposals differ in a short table and explain the choice.', [...keys, 'judge'], { checks: textChecks(checks), gate: request.gateFinal, priority: 7 }),
     finalReview('write', request, judged),
     file(['write', 'accept']),
   ];
@@ -244,15 +252,18 @@ export function plannedWork(request: PlanRequest, plan: ModelPlan): TaskSpec[] {
   const tasks: TaskSpec[] = [];
   const reviews: string[] = [];
   const key = (id: string) => `do-${id}`;
+  // Someone has to read the documents. Without a researcher, the first tasks do.
+  const researched = plan.tasks.some((t) => t.role === 'researcher');
+  const reads = (t: ModelPlan['tasks'][number]) => t.role === 'researcher' || (!researched && !t.depends_on.length);
   for (const t of plan.tasks) {
     // A dependent waits for the check of the task it needs, not only for the task.
     const needs = [...new Set(t.depends_on)].flatMap((d) => [key(d), `check-${d}`]);
-    tasks.push(model(key(t.id), t.title, t.role, t.instructions, needs, { inputs: t.role === 'researcher' ? inputs : [] }));
+    tasks.push(model(key(t.id), t.title, t.role, t.instructions, needs, { inputs: reads(t) ? inputs : [] }));
     tasks.push(model(`check-${t.id}`, `Check: ${t.title}`.slice(0, 90), 'verifier', `Decide whether this result does what was asked: ${t.instructions}`, [key(t.id)], { output: 'critique', expected: 'A verdict with the problems found', checks: [], verifies: key(t.id), priority: 6 }));
     reviews.push(`check-${t.id}`);
   }
   tasks.push(
-    model('write', 'Write the deliverable', 'synthesizer', 'Combine the results into one answer to the objective. Leave out anything a check rejected, or say that it is disputed.', [...plan.tasks.map((t) => key(t.id)), ...reviews], { checks: [{ kind: 'min_chars', value: 80 }, ...checks], gate: request.gateFinal, priority: 7 }),
+    model('write', 'Write the deliverable', 'synthesizer', 'Combine the results into one answer to the objective. Leave out anything a check rejected, or say that it is disputed.', [...plan.tasks.map((t) => key(t.id)), ...reviews], { checks: textChecks(checks), gate: request.gateFinal, priority: 7 }),
     finalReview('write', request, judged),
     file(['write', 'accept']));
   return tasks;

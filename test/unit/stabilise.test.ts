@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { CreateMission } from '../../src/shared/contracts.ts';
 import type { Engine } from '../../src/server/engine.ts';
-import { setup } from './helpers.ts';
+import { Governor } from '../../src/server/governor.ts';
+import { plannedWork, type PlanRequest } from '../../src/server/plans.ts';
+import { DEFAULT_SETTINGS } from '../../src/shared/contracts.ts';
+import { fileTask, launch, modelTask, setup, simTask, until } from './helpers.ts';
 
 const J = JSON.stringify;
 const LONG = J({ text: 'A result that is long enough to satisfy the eighty character minimum that the write task has, surely.' });
@@ -54,4 +57,102 @@ test('an undecided final check makes the result disputed, and an early comment o
     assert.equal((await engine.finished(id)).outcome, expected, `${draft}, then ${final}`);
     if (draft === 'fail') assert.match(document(engine, id), /comments on drafts/i);
   }
+});
+
+test('every part of a long document is read, or the plan is refused', async (t) => {
+  let text = '';
+  for (let i = 0; text.length < 400_000; i++) text += `Fact number ${i} says that the harbour lamp ${i} was replaced in the spring.\n`;
+  let seen = 0;
+  const { engine } = live(t, { reply: (r) => {
+    if (r.schemaName === 'critique') return verdict('pass');
+    if (r.schemaName !== 'findings') return J({ text: 'The lamps were replaced in the spring, as the evidence shows [F1]. '.repeat(3) });
+    const part = /<data-\w+ name="[^"]*">\n([\s\S]*?)\n<\/data-/.exec(r.prompt)![1]!;
+    seen += part.length;
+    return J({ findings: [{ claim: 'c', quote: part.split('\n')[1] }] });
+  } });
+  const request: CreateMission = { objective: 'What was replaced?', strategy: 'map_reduce', inputs: [{ name: 'a.txt', mediaType: 'text/plain', text }] };
+  await assert.rejects(engine.create(request), /at least 50 model calls, but the budget allows/);
+  const id = await begin(engine, { ...request, budget: { maxTasks: 100, maxModelCalls: 100, maxTokens: 1_000_000 } });
+  const m = await engine.finished(id);
+  assert.equal(m.outcome, 'evidence_checked');
+  assert.ok(seen >= text.length - 100, `${seen} of ${text.length} characters were read`);
+});
+
+test('a text that was cut to fit is named in the deliverable', async (t) => {
+  const { engine } = live(t, { reply: () => LONG });
+  const id = await begin(engine, { objective: 'Name a good book', strategy: 'direct', inputs: [{ name: 'long.txt', mediaType: 'text/plain', text: 'word '.repeat(6000) }] });
+  await engine.finished(id);
+  assert.match(document(engine, id), /What is not certain[\s\S]*saw only the beginning of: long\.txt/);
+});
+
+test('a drafted plan without a researcher still gives someone the documents', () => {
+  const request: PlanRequest = { objective: 'o', constraints: [], acceptance: [], inputs: [{ name: 'a.txt', mediaType: 'text/plain', text: 'x' }], workspace: null, strategy: 'planner_executor_verifier', mode: 'live', template: null, seed: 1, gateFinal: false };
+  const tasks = plannedWork(request, { tasks: [{ id: 'a', title: 'Examine', role: 'analyst', instructions: 'Examine the document', depends_on: [] }, { id: 'b', title: 'Solve', role: 'developer', instructions: 'Solve the problem', depends_on: ['a'] }] });
+  assert.deepEqual(tasks.filter((x) => x.inputs?.length).map((x) => x.key), ['do-a']);
+});
+
+test('a short word limit can be met', async (t) => {
+  const { engine } = live(t, { reply: (r) => (r.schemaName === 'critique' ? verdict('pass') : /Your task: Write the final version/.test(r.prompt) ? J({ text: 'Little minds with big ideas build together.' }) : LONG) });
+  const m = await engine.finished(await begin(engine, { objective: 'Give me a slogan', strategy: 'pipeline', acceptance: ['at most 10 words'] }));
+  assert.equal(m.state, 'completed', m.error ?? '');
+});
+
+test('waiting for approval or for capacity does not use up working time', async (t) => {
+  const { engine } = setup(t);
+  engine.holdFor('A measurement is running.');
+  const m = launch(engine, [simTask('a'), simTask('b', ['a'], { gate: true }), fileTask(['b'])], { maxDurationMs: 1000 });
+  await new Promise((r) => setTimeout(r, 600));
+  engine.holdFor(null);
+  await until(() => engine.detail(m.id).tasks[1]!.state === 'awaiting_approval');
+  await new Promise((r) => setTimeout(r, 600));
+  engine.approve(m.id, engine.detail(m.id).tasks[1]!.id, true);
+  const done = await engine.finished(m.id, true);
+  assert.equal(done.state, 'completed', done.error ?? '');
+  assert.ok(done.usage.activeMs < 500, `${done.usage.activeMs} ms`);
+});
+
+test('the time limit also stops work that is running, and the mission can go on afterwards', async (t) => {
+  const { engine } = setup(t);
+  const m = launch(engine, [simTask('a', [], {}, 1800), fileTask(['a'])], { maxDurationMs: 1000 });
+  const paused = await engine.finished(m.id, true);
+  assert.equal(paused.state, 'paused');
+  assert.match(paused.error!, /limit of 1 seconds/);
+  await until(() => engine.runtime().activeWorkers === 0);
+  assert.throws(() => engine.resume(m.id), /Raise the budget/);
+  engine.raiseBudget(m.id, { maxDurationMs: 60_000 });
+  engine.resume(m.id);
+  assert.equal((await engine.finished(m.id)).state, 'completed');
+});
+
+test('parallel model calls stay within the tokens of the mission', async (t) => {
+  const { engine } = setup(t, { settings: { maxModelSlots: 4, outputTokens: 200 }, reply: () => ({ text: LONG, delayMs: 20 }) });
+  const keys = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const m = launch(engine, [...keys.map((k) => modelTask(k)), fileTask(keys)], { maxTokens: 1200 });
+  const end = await engine.finished(m.id, true);
+  await until(() => engine.runtime().activeWorkers === 0);
+  const u = engine.store.mission(m.id).usage;
+  assert.equal(end.state, 'paused');
+  assert.match(end.error!, /next model call may need/);
+  assert.ok(u.modelCalls >= 2 && u.promptTokens + u.completionTokens <= 1200, `${u.modelCalls} calls, ${u.promptTokens + u.completionTokens} tokens`);
+});
+
+test('lasting processor load holds work back between the tasks of a mission', async (t) => {
+  const { engine } = setup(t, { settings: { maxWorkers: 1, pauseOnPressure: true, maxLoadPercent: 50 } });
+  engine.governor.sample = () => {};
+  engine.governor.memoryPressure = 'normal';
+  const m = launch(engine, [simTask('a', [], {}, 100), simTask('b', ['a']), fileTask(['b'])]);
+  engine.governor.loaded(100, 50, Date.now() - 9000);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.match(engine.runtime().hold ?? '', /processor/);
+  assert.deepEqual(engine.detail(m.id).tasks.map((x) => x.state), ['succeeded', 'ready', 'pending']);
+  engine.governor.loaded(10, 50);
+  assert.equal((await engine.finished(m.id)).state, 'completed');
+});
+
+test('a gap between two measurements does not count as load', () => {
+  const g = new Governor();
+  g.loaded(100, 50, 1000);
+  assert.match(g.hold({ ...DEFAULT_SETTINGS, maxLoadPercent: 50 }, 10_000)!, /processor/);
+  g.sample(50, Date.now() + 60_000);
+  assert.equal(g.hold({ ...DEFAULT_SETTINGS, maxLoadPercent: 50 }, Date.now() + 60_000), null);
 });
