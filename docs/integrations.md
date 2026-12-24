@@ -5,33 +5,48 @@ HIVE and coding tools can work together in two directions. Each works without th
 - **HIVE hands work to a tool.** An agent gets a task such as "propose a change", and Claude Code, Codex, Pi or OpenCode carries it out in a private copy of your project.
 - **A tool uses HIVE.** Claude Code and the others can plan missions in HIVE, follow them and read the results. You start them. See [HIVE for other programs](interface.md).
 
-## Which tools
+## What was tested, and how
 
-Checked on 24 December 2026, on macOS with an Apple M4.
+Checked on 24 December 2026, on macOS with an Apple M4. There are three kinds of evidence, and they do not mean the same:
+
+- **Live:** the real program with a real language model (`qwen3:4b`) on this computer. It shows that everything works together.
+- **Scripted:** the real program, but a script gives the answers of the model. It shows that HIVE starts, limits, understands and stops the program correctly. It says nothing about the quality of its work.
+- **Stand-in:** a small test program that prints what the real one prints. It shows only that HIVE's own code is right.
+
+**No run used an account.** That would use up a subscription or cost money, so the owner has to decide about it.
 
 | | Claude Code | Codex | Pi | OpenCode |
 | --- | --- | --- | --- | --- |
+| Tested version | 2.1.358 | 0.167.1 | 1.11.0 | 2.1.4 |
 | Made by | Anthropic | OpenAI | Earendil Works | Anomaly |
 | License of the tool | Proprietary | Apache-2.0 | MIT | MIT |
-| Tested version | 2.1.358 | 0.167.1 | 1.11.0 | 2.1.4 |
-| **Status** | **Live verified, local model** | **Adapter live verified, repair failed** | **Live verified, local model** | **Live verified, local model** |
-| Finds the installed program | yes | yes | yes | yes |
-| Shows progress while it works | yes | yes | yes | yes |
-| Stops with all its processes | tested | tested | tested | tested |
-| Works on a copy only | HIVE's sandbox | its own sandbox | HIVE's sandbox | HIVE's sandbox |
-| Runs without the macOS sandbox | no | yes, untested | no | no |
-| Hands over | answer and patch | answer and patch | answer and patch | answer and patch |
-| Reports tokens | yes | yes | yes | yes |
-| Uses HIVE over MCP | tested | tested | tested | tested |
-| Uses its own account | built, **not tested live** | built, **not tested live** | built, **not tested live** | built, **not tested live** |
+| **HIVE hands work to the tool** | | | | |
+| Repairs a small mistake, tests pass | live | live: ran, but **solved nothing** | live | live |
+| Reads, changes its copy, hands over a patch | scripted | scripted | scripted | scripted |
+| Reports progress and tokens | scripted | scripted | scripted | scripted |
+| Stops with all its processes | scripted | scripted | scripted | scripted |
+| Cannot read a file outside its copy | scripted | scripted | scripted | scripted |
+| Hostile project starts and plants nothing | scripted | scripted | scripted | scripted |
+| Crash, nonsense, endless output, no capacity | stand-in | - | - | - |
+| **The tool uses HIVE over MCP** | | | | |
+| Finds the tools and creates a mission | scripted | scripted | scripted | scripted |
+| A real model decides by itself to use HIVE | not tested | not tested | not tested | not tested |
+| **With the owner's account** | | | | |
+| Arguments, files and limits of this mode | scripted, decoy home | scripted, decoy home | scripted, decoy home | scripted, decoy home |
+| A real login and the maker's model | **not tested** | **not tested** | **not tested** | **not tested** |
+| Renewing a login during a run | **not tested** | **not tested** | not possible, by design | **not tested** |
 
-What the words mean:
+What keeps the tool in its place:
 
-- **Live verified:** the real program, with a real language model on this computer, repaired a tiny project with one mistake, and its test passed afterwards. `test/model/tools.ts` repeats this.
-- **Adapter live verified, repair failed:** the real program ran with the real model, reported, and stopped correctly. The model (`qwen3:4b`) found no correct change in three tries. A test with scripted model answers shows that the adapter hands over changes from Codex correctly.
-- **Not tested live:** runs with an account would use up a subscription or cost money, so the owner has to decide about them. Their arguments are tested against a stand-in program.
+| | Claude Code | Codex | Pi | OpenCode |
+| --- | --- | --- | --- | --- |
+| Own limits of the tool | yes | yes, a sandbox | none | yes |
+| HIVE's macOS sandbox around it | yes | no, two cannot be nested | yes | yes |
+| Runs on systems without that sandbox | no | yes, not tested | no | no |
 
-A small local model is a weak programmer. The results say that the connection works. They say nothing about how good the tools are with their own models.
+A small local model is a weak programmer. The live results say that the connection works. They say nothing about how good the tools are with their own models. [The laboratory](laboratory.md) has the numbers.
+
+You can repeat all of this: `npm run test:tools` for the scripted part, `node test/model/tools.ts` for the live part, `npm test` for the stand-in.
 
 **Not connected:** Gemini CLI, Aider, goose, Cline, Qwen Code, Crush and Amp. Any program that can start an MCP server can still use HIVE. To add an adapter, see the [guide](adapters.md).
 
