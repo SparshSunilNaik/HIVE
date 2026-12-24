@@ -1442,7 +1442,7 @@ function tokensShort({ usage, budget }: Mission, need: number): string | null {
 }
 
 /** Which limit a mission has reached, in words, or null. */
-function overBudget(m: Mission, next: ExecutorKind = 'system'): string | null {
+export function overBudget(m: Mission, next: ExecutorKind = 'system'): string | null {
   const { usage: u, budget: b } = m;
   if (next === 'model' && u.modelCalls >= b.maxModelCalls) return `The mission used its ${b.maxModelCalls} model calls.`;
   if (next === 'model' && u.promptTokens + u.completionTokens >= b.maxTokens) return `The mission used its ${b.maxTokens.toLocaleString('en-US')} tokens.`;

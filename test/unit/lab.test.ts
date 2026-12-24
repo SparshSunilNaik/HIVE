@@ -30,16 +30,16 @@ test('the experiment with coding tools never starts one that is off or uses an a
   assert.equal(engine.runtime().hold, null);
 });
 
-test('a tool that uses up its runs counts as "not solved", and the experiment goes on', { skip: guardAvailable() ? false : 'needs the macOS sandbox' }, async (t) => {
+for (const [what, model, runs, finding] of [['its runs', 'nothing', 3, /no working change after 3 runs/], ['its time', 'hang', 1, /no working change after 1 run /]] as const) test(`a tool that uses up ${what} counts as "not solved", and the experiment goes on`, { skip: guardAvailable() ? false : 'needs the macOS sandbox' }, async (t) => {
   const m = await scriptedModel(() => ({ text: 'unused' }));
   t.after(() => m.close());
-  // The stand-in looks for another mistake than the one in the sample project, so every run ends with an error.
-  const { engine } = setup(t, { provider: undefined, settings: { provider: 'openai', openaiUrl: m.url, defaultModel: 'scripted', harnesses: { ...DEFAULT_SETTINGS.harnesses, claude: { ...DEFAULT_SETTINGS.harnesses.claude, enabled: true, model: 'fix', path: FAKE } } } });
+  const { engine } = setup(t, { provider: undefined, settings: { provider: 'openai', openaiUrl: m.url, defaultModel: 'scripted', harnesses: { ...DEFAULT_SETTINGS.harnesses, claude: { ...DEFAULT_SETTINGS.harnesses.claude, enabled: true, model, path: FAKE } } } });
   const lab = new Lab(engine);
+  if (model === 'hang') lab.toolLimitMs = 2000;
   await lab.start('coding', 1);
   await until(() => !lab.running, 30_000);
   const e = lab.list()[0]!;
   assert.equal(e.state, 'completed', e.error ?? '');
-  assert.deepEqual(e.results.map((c) => [c.correct, c.completed, c.jobs, c.toolRuns]), [[0, 0, 1, 3]]);
-  assert.match(e.findings[0]!, /no working change after 3 runs/);
+  assert.deepEqual(e.results.map((c) => [c.correct, c.completed, c.jobs, c.toolRuns]), [[0, 0, 1, runs]]);
+  assert.match(e.findings[0]!, finding);
 });

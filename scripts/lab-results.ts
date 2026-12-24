@@ -21,7 +21,7 @@ const lab = new Lab(engine);
 for (const s of SUITES.filter((v) => (wanted.length ? wanted.includes(v.id) : v.mode !== 'live'))) {
   const load = Math.round(loadavg()[0]! * 10) / 10;
   // One short call first, so that loading the model does not count against the first condition.
-  if (s.mode === 'live') await engine.provider().generate({ model: process.env.HIVE_MODEL ?? '', system: '', prompt: 'Say hello.', maxTokens: 20, temperature: 0, seed: 1, contextTokens: 32_768, keepAlive: '10m' }, AbortSignal.timeout(120_000), () => {});
+  if (s.mode === 'live') await engine.provider().generate({ model: process.env.HIVE_MODEL ?? '', system: '', prompt: 'Say hello.', maxTokens: 1500, temperature: 0, seed: 1, contextTokens: 32_768, keepAlive: '10m' }, AbortSignal.timeout(120_000), () => {});
   await lab.start(s.id, Number(process.env.HIVE_REPEATS) || undefined);
   while (lab.running) await new Promise((r) => setTimeout(r, 200));
   const e = lab.list().find((x) => x.suite === s.id)!;

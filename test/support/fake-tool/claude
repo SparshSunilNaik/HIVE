@@ -13,7 +13,8 @@ if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, subscript
 
 let prompt = '';
 for await (const c of process.stdin) prompt += c;
-const mode = option('--model');
+// With a model on this computer, HIVE names it in the environment, as the real program expects.
+const mode = option('--model') || process.env.ANTHROPIC_MODEL || '';
 say({ type: 'system', subtype: 'init', model: `fake-${mode}` });
 const edit = (from, to) => {
   say({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: `${process.cwd()}/sum.js` } }] } });

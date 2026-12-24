@@ -6,7 +6,7 @@ import { TOOLS } from '../shared/tools.ts';
 import { solve, type PackProblem } from '../tools/packing.ts';
 import { matches } from './check.ts';
 import { Db } from './db.ts';
-import { Engine } from './engine.ts';
+import { Engine, overBudget } from './engine.ts';
 import { HiveError, asHiveError } from './errors.ts';
 import { buildPlan } from './plans.ts';
 import { newId } from './store.ts';
@@ -132,8 +132,8 @@ export const SUITES: Suite[] = [
         swarm.correct <= one.correct ? 'For short documents that fit into one call, the swarm did not answer better. Its advantage is that every quote was checked against the source.' : 'The swarm answered more questions correctly. With five questions this is an indication, not proof.'];
     } },
   { id: 'coding', title: 'Which coding tool repairs a small mistake?', mode: 'live', summary: 'Every tool that is turned on and uses the model of HIVE gets the sample project with one failing test. Accounts are never used here.', measures: 'Whether all tests pass, time and tokens', repeats: 1, about: 'Several minutes for each tool',
-    conditions: HARNESS_IDS.map((id) => ({ id, label: TOOLS[id].label, note: 'Up to 3 attempts', agents: 8, workers: 2, tool: id, jobs: () => [] })),
-    findings: (r) => [...r.map((c) => `${c.label}: ${c.correct ? 'all tests pass' : 'no working change'} after ${c.toolRuns} ${c.toolRuns === 1 ? 'run' : 'runs'}.`), 'One small mistake and one model on this computer. This says little about larger work or other models.'] },
+    conditions: HARNESS_IDS.map((id) => ({ id, label: TOOLS[id].label, note: 'Up to 3 attempts in 15 minutes', agents: 8, workers: 2, tool: id, jobs: () => [] })),
+    findings: (r) => [...r.map((c) => `${c.label}: ${c.correct ? 'all tests pass' : 'no working change'} after ${c.toolRuns} ${c.toolRuns === 1 ? 'run' : 'runs'} and ${Math.max(1, Math.round(c.wallMs / 60_000))} min.`), 'One small mistake and one model on this computer. This says little about larger work or other models.'] },
 ];
 
 const median = (v: number[]): number => { const s = [...v].sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1]! + s[s.length >> 1]!) / 2 : 0; };
@@ -141,6 +141,8 @@ const median = (v: number[]): number => { const s = [...v].sort((a, b) => a - b)
 /** Runs comparisons in a separate engine in memory, with the real scheduler. The owner's colony and journal stay as they are. */
 export class Lab {
   private readonly main: Engine;
+  /** How long one coding tool may try. A small model can otherwise think for hours. */
+  toolLimitMs = 15 * 60_000;
   private active: { id: string; cancelled: boolean; engine: Engine | null } | null = null;
   constructor(main: Engine) {
     this.main = main;
@@ -224,7 +226,7 @@ export class Lab {
     engine.saveSettings({ ...main, colonySize: Math.max(10, c.agents), maxWorkers: c.workers, lowPower: false, maxModelSlots: main.lowPower ? 1 : main.maxModelSlots });
     active.engine = engine;
     try {
-      const budget: Partial<Budget> = { maxAgents: c.agents, maxParallel: c.workers, maxTasks: 400, maxRetries: 200, maxModelCalls: 60, maxHarnessRuns: 3, maxMessages: 20_000 };
+      const budget: Partial<Budget> = { maxAgents: c.agents, maxParallel: c.workers, maxTasks: 400, maxRetries: 200, maxModelCalls: 60, maxHarnessRuns: 3, maxMessages: 20_000, ...(c.tool ? { maxDurationMs: this.toolLimitMs } : {}) };
       const run: LabRun = { wallMs: 0, correct: 0, completed: 0, jobs: 0 };
       for (const job of c.tool ? repair(c.tool, main.harnesses[c.tool].model || model!) : c.jobs()) {
         const cpu = process.cpuUsage();
@@ -234,7 +236,7 @@ export class Lab {
         const used = process.cpuUsage(cpu);
         if (active.cancelled) return;
         // Using up a limit is a result: this way of working did not solve the problem. Any other pause ends the experiment with its reason.
-        if (m.state === 'paused' && !/^The mission used its /.test(m.error ?? '')) throw new HiveError('invalid_state', m.error ?? 'The mission was paused.');
+        if (m.state === 'paused' && !(m.error && [overBudget(m, 'harness'), overBudget(m, 'model')].includes(m.error))) throw new HiveError('invalid_state', m.error ?? 'The mission was paused.');
         run.wallMs += wall; run.jobs++;
         if (m.state === 'completed') run.completed++;
         if (job.grade(engine, m)) run.correct++;
