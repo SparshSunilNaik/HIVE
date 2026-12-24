@@ -1,16 +1,41 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Db } from './db.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { Db, SCHEMA_VERSION } from './db.ts';
 import { HiveError } from './errors.ts';
 
 export interface BackupInfo { name: string; bytes: number; createdAt: number }
 const NAME = /^hive-[0-9T-]{15,30}\.db$/;
 
-export function createBackup(db: Db, dataDir: string): BackupInfo {
+function newBackup(dataDir: string): { name: string; path: string } {
   const dir = join(dataDir, 'backups');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const name = `hive-${new Date().toISOString().replace(/[:.]/g, '-').replace('Z', '')}.db`;
-  const path = join(dir, name);
+  return { name, path: join(dir, name) };
+}
+
+/** Before a newer HIVE changes the form of the data, it saves the data as it is. The old version can still open that file. */
+export function backupBeforeUpgrade(dataDir: string): string | null {
+  const file = join(dataDir, 'hive.db');
+  if (!existsSync(file)) return null;
+  const old = new DatabaseSync(file);
+  try {
+    const { user_version: version } = old.prepare('PRAGMA user_version').get() as { user_version: number };
+    if (version === 0 || version >= SCHEMA_VERSION) return null;
+    const { name, path } = newBackup(dataDir);
+    old.prepare('VACUUM INTO ?').run(path);
+    chmodSync(path, 0o600);
+    const copy = new DatabaseSync(path, { readOnly: true });
+    const count = (d: DatabaseSync) => JSON.stringify(['missions', 'tasks', 'artifacts', 'events', 'agents'].map((t) => (d.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n));
+    const good = (copy.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check === 'ok' && count(copy) === count(old);
+    copy.close();
+    if (!good) { rmSync(path); throw new HiveError('internal', 'HIVE could not save your data before the update, so it changed nothing.'); }
+    return name;
+  } finally { old.close(); }
+}
+
+export function createBackup(db: Db, dataDir: string): BackupInfo {
+  const { name, path } = newBackup(dataDir);
   db.backupTo(path);
   chmodSync(path, 0o600);
   const copy = new Db(path);

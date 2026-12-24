@@ -54,6 +54,8 @@ async function run(watch: boolean): Promise<void> {
   const old = readLock();
   // Two servers on the same data would both run its tasks. A process id alone may belong to another program by now.
   if (old && old.pid !== process.pid && isHive(old.pid)) fail(`An earlier HIVE (process ${old.pid}) is still there but does not answer. End it before you start another one.`);
+  const saved = (await import('./server/backup.ts')).backupBeforeUpgrade(dataDir);
+  if (saved) say(`This version stores its data in a new form. Your data was saved first as ${saved}`);
   const db = new Db(join(dataDir, 'hive.db'));
   const engine = new Engine(db, { dataDir });
   const http = await serve(engine, { port, key, webDir: join(root, 'web/dist'), dataDir, instance }).catch((e) => fail(e.code === 'EADDRINUSE' ? `Port ${port} is in use by another program. Choose another one: HIVE_PORT=4484 npm start` : String(e.message)));
