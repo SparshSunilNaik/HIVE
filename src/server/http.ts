@@ -95,7 +95,10 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
       if (type) { if (!/^[a-z]{2,20}$/.test(type)) throw new HiveError('invalid_input', 'Unknown kind of event.'); where.push('type GLOB ?'); params.push(`${type}.*`); }
       const before = Number(c.query.get('before'));
       if (before > 0) { where.push('seq < ?'); params.push(before); }
-      return db.all(`SELECT * FROM events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY seq DESC LIMIT 120`, ...params).map(eventFromRow);
+      const events = db.all(`SELECT * FROM events ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY seq DESC LIMIT 120`, ...params).map(eventFromRow);
+      const ids = [...new Set(events.flatMap((e) => (e.taskId ? [e.taskId] : [])))];
+      const titles = Object.fromEntries(ids.length ? db.all(`SELECT id, json_extract(spec, '$.title') AS title FROM tasks WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids).map((r) => [r.id, r.title]) : []);
+      return { events, titles };
     }],
     ['POST', new RegExp(`^/api/agents/${id}/name$`), async (c) => engine.renameAgent(c.params[0]!, (await body<{ name: string }>(c, obj({ name: str(60, 1) }, ['name']))).name)],
     ['GET', new RegExp(`^/api/agents/${id}/history$`), (c) => db.all('SELECT t.id, t.mission_id AS missionId, m.title AS mission, json_extract(t.spec, \'$.title\') AS title, a.state, a.finished_at AS finishedAt FROM attempts a JOIN tasks t ON t.id = a.task_id JOIN missions m ON m.id = t.mission_id WHERE a.agent_id = ? ORDER BY a.started_at DESC LIMIT 12', c.params[0]!)],

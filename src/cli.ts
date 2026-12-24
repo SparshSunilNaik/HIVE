@@ -43,7 +43,7 @@ const openBrowser = (url: string) => {
 async function run(watch: boolean): Promise<void> {
   const [{ Db }, { Engine }, { serve }, web] = await Promise.all([import('./server/db.ts'), import('./server/engine.ts'), import('./server/http.ts'), import('../scripts/build-web.ts')]);
   if (await running()) fail('HIVE is running already.');
-  await (watch ? web.watchWeb() : web.buildWeb());
+  if (!process.argv.includes('--no-build')) await (watch ? web.watchWeb() : web.buildWeb());
   const key = accessKey();
   const instance = randomUUID();
   const old = readLock();

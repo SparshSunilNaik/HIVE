@@ -45,14 +45,15 @@ export class Stage {
   private creatures = { cat: { x: 0, y: 0, tx: 0, ty: 0, rest: 0, flip: false } };
   private cam = { x: 0, y: 0, scale: 1.5 };
   private fitted = true;
-  private view = { w: 0, h: 0, dpr: 1, top: 0 };
+  private view = { w: 0, h: 0, dpr: 1 };
   private raf = 0;
   private last = 0;
   private now = 0;
   private dirty = true;
   private taken = new Set<Spot>();
   private stationsTaken = new Map<string, string>();
-  private queue = new Map<DepartmentId, { waiting: number; running: number; approval: number }>();
+  private queue = new Map<DepartmentId, { waiting: number; running: number; approval: number; later: number }>();
+  private teams = new Map<DepartmentId, number>();
   private confetti: { x: number; y: number; vx: number; vy: number; c: string; until: number }[] = [];
   private courierTurn = 0;
   private lightmap: HTMLCanvasElement | null = null;
@@ -65,6 +66,8 @@ export class Stage {
   selected: Pick | null = null;
   dim: ((id: string) => boolean) | null = null;
   settings: Settings['appearance'] = { time: 'auto', animation: 'full', bubbles: true, nameplates: false, sound: false };
+  /** Screen space at the top and bottom that other parts of the page cover. */
+  inset = { top: 0, bottom: 0 };
   timeScale = 1;
   /** Measured, for the performance report. */
   stats = { frames: 0, ms: 0, worst: 0 };
@@ -82,7 +85,7 @@ export class Stage {
     const visible = () => { if (!document.hidden) { this.last = 0; this.wake(); } };
     document.addEventListener('visibilitychange', visible);
     this.cleanup.push(() => document.removeEventListener('visibilitychange', visible));
-    void document.fonts?.load('12px Pixelify').then(() => this.wake());
+    void document.fonts?.load('15px Jersey').then(() => this.wake());
     this.wake();
   }
 
@@ -125,6 +128,7 @@ export class Stage {
       if (taskId) { this.toWork(actor, state.tasks.get(taskId)?.role ?? 'planner', taskId); const s = actor.station!; actor.x = s.at.x; actor.y = s.at.y; actor.path = []; actor.moving = false; }
     }
     this.order = [...this.actors.values()];
+    this.teams = homes;
     this.recount();
     this.wake();
   }
@@ -163,11 +167,11 @@ export class Stage {
   private recount(): void {
     this.queue.clear();
     for (const t of this.state?.tasks.values() ?? []) {
-      if (t.state !== 'ready' && t.state !== 'running' && t.state !== 'awaiting_approval' && t.state !== 'retry_wait') continue;
+      if (t.replacedBy || !['pending', 'ready', 'running', 'awaiting_approval', 'retry_wait'].includes(t.state) || !['running', 'paused'].includes(this.state!.missions.get(t.missionId)?.state ?? '')) continue;
       const d = ROLES[t.role].department;
       let q = this.queue.get(d);
-      if (!q) this.queue.set(d, (q = { waiting: 0, running: 0, approval: 0 }));
-      if (t.state === 'running') q.running++; else if (t.state === 'awaiting_approval') q.approval++; else if (this.state!.missions.get(t.missionId)?.state === 'running') q.waiting++;
+      if (!q) this.queue.set(d, (q = { waiting: 0, running: 0, approval: 0, later: 0 }));
+      if (t.state === 'running') q.running++; else if (t.state === 'awaiting_approval') q.approval++; else if (t.state === 'pending') q.later++; else q.waiting++;
     }
   }
 
@@ -404,12 +408,12 @@ export class Stage {
     else if (!still && this.settings.animation === 'full') this.butterflies(t);
     for (const f of this.confetti) { const age = 0.016; f.vy += 90 * age; f.x += f.vx * age; f.y += f.vy * age; ctx.fillStyle = f.c; ctx.fillRect(Math.round(f.x), Math.round(f.y), 2, 2); }
     this.confetti = this.confetti.filter((f) => f.until > this.now);
-    if (!far) for (const a of visible) if (a.sign || (a.task && !a.moving)) this.sign(a);
+    if (!far) for (const a of visible) if (a.sign || (a.task && !a.moving) || this.waitsForOthers(a)) this.sign(a);
 
     // Text is drawn at screen size, so that it stays sharp at every zoom.
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     const sx = (x: number) => (x - left) * cam.scale; const sy = (y: number) => (y - top) * cam.scale;
-    this.labels(sx, sy, far);
+    this.labels(sx, sy);
     if (!far) {
       if (this.settings.nameplates && cam.scale >= 1.4) for (const a of visible) if (!this.dim?.(a.id)) this.plate(a.name.split(' ')[0]!, sx(a.x), sy(a.y + 3), false);
       const sel = this.selected?.kind === 'agent' ? this.actors.get(this.selected.id) : undefined;
@@ -417,7 +421,8 @@ export class Stage {
       const over = this.hover?.kind === 'agent' ? this.actors.get(this.hover.id) : undefined;
       if (over && over !== sel) this.plate(`${over.name}, ${ROLES[over.role].label.toLowerCase()}`, sx(over.x), sy(over.y + 3), true);
       const placed: [number, number, number][] = [];
-      for (const a of [...visible].reverse()) if (a.bubble && placed.length < 9) this.speech(a.bubble.text, sx(a.x), sy(a.y - 30 - (a.sign ? 12 : 0)), placed);
+      const said = new Set<string>();
+      for (const a of [...visible].reverse()) if (a.bubble && placed.length < 6 && !said.has(a.bubble.text) && said.add(a.bubble.text)) this.speech(a.bubble.text, sx(a.x), sy(a.y - 29 - (a.sign ? 11 : 0)), placed);
     }
   }
 
@@ -469,8 +474,15 @@ export class Stage {
     const { ctx } = this;
     const x = Math.round(a.x); const bob = this.settings.animation === 'full' ? Math.round(Math.sin(this.now / 260 + a.phase)) : 0;
     const task = a.task ? this.state?.tasks.get(a.task) : undefined;
-    const kind = a.sign?.kind ?? (task?.executor === 'model' || (a.task && !task) ? 'dots' : null);
-    if (kind) ctx.drawImage(this.icon(kind), x - 6, Math.round(a.y) - 43 + bob);
+    const kind = a.sign?.kind ?? (task?.executor === 'model' || (a.task && !task) ? 'dots' : this.waitsForOthers(a) ? 'clock' : null);
+    if (kind) ctx.drawImage(this.icon(kind), x - 6, Math.round(a.y) - 40 + bob);
+  }
+
+  /** The agent that keeps a department shows a clock while its tasks wait for the results of others. */
+  private waitsForOthers(a: Actor): boolean {
+    if (a.goal !== 'idle' || a.moving || a.home !== this.world.posts[ROLES[a.role].department][0]) return false;
+    const q = this.queue.get(ROLES[a.role].department);
+    return !!q && q.later > 0 && q.running === 0 && q.waiting === 0;
   }
 
   private pond(t: number): void {
@@ -518,7 +530,7 @@ export class Stage {
 
   private plate(text: string, x: number, y: number, strong: boolean): void {
     const { ctx } = this;
-    ctx.font = '500 12px Pixelify, sans-serif';
+    ctx.font = '400 15px Jersey, sans-serif';
     const w = Math.ceil(ctx.measureText(text).width) + 10;
     const X = Math.round(x - w / 2); const Y = Math.round(y + 2);
     ctx.fillStyle = strong ? '#2b2233' : 'rgba(43, 34, 51, 0.72)';
@@ -530,10 +542,11 @@ export class Stage {
 
   private speech(text: string, x: number, y: number, placed: [number, number, number][]): void {
     const { ctx } = this;
-    ctx.font = '500 13px Pixelify, sans-serif';
+    ctx.font = '400 16px Jersey, sans-serif';
     const w = Math.ceil(ctx.measureText(text).width) + 16;
     let Y = Math.round(y - 24);
     for (const [px, py, pw] of placed) if (Math.abs(px - x) < (pw + w) / 2 + 4 && Math.abs(py - Y) < 26) Y = py - 27;
+    Y = Math.max(this.inset.top + 6, Y);
     placed.push([x, Y, w]);
     const X = Math.round(x - w / 2);
     const box = (o: number, c: string) => { ctx.fillStyle = c; ctx.fillRect(X + 3 - o, Y - o, w - 6 + o * 2, 22 + o * 2); ctx.fillRect(X - o, Y + 3 - o, w + o * 2, 16 + o * 2); };
@@ -545,26 +558,31 @@ export class Stage {
     ctx.fillText(text, X + w / 2, Y + 12);
   }
 
-  private labels(sx: (x: number) => number, sy: (y: number) => number, far: boolean): void {
+  private labels(sx: (x: number) => number, sy: (y: number) => number): void {
     const { ctx } = this;
+    // From far away every department shows its name and its numbers.
+    const far = this.cam.scale < 1.25;
     for (const b of this.world.buildings) {
       const q = this.queue.get(b.id);
       const chosen = this.selected?.id === b.id || this.hover?.id === b.id;
-      if (!far && !chosen && !q) continue;
-      const x = sx((b.left + b.right) / 2); const y = sy(b.top + (far ? 26 : -6));
-      const parts = [DEPARTMENTS[b.id].label];
+      const busy = q && (q.running || q.waiting || q.approval);
+      if (!far && !chosen && !busy) continue;
+      const parts: string[] = [];
       if (q?.running) parts.push(`${q.running} working`);
       if (q?.waiting) parts.push(`${q.waiting} waiting`);
       if (q?.approval) parts.push('needs you');
-      ctx.font = '600 14px Pixelify, sans-serif';
-      const text = parts.join('   ');
-      const w = Math.ceil(ctx.measureText(text).width) + 22;
-      const X = Math.round(x - w / 2); const Y = Math.round(y - 14);
-      ctx.fillStyle = '#3a2438'; ctx.fillRect(X + 2, Y - 2, w - 4, 28); ctx.fillRect(X - 1, Y + 1, w + 2, 22);
-      ctx.fillStyle = q?.approval ? '#ffd36b' : chosen ? '#ffe9b8' : '#fff3dc'; ctx.fillRect(X + 2, Y, w - 4, 24); ctx.fillRect(X + 1, Y + 1, w - 2, 22);
+      if (far && !parts.length) parts.push(`${this.teams.get(b.id) ?? 0} agents`);
+      const name = DEPARTMENTS[b.id].label;
+      const lines = far ? [this.cam.scale < 0.95 ? name.split(' ').at(-1)! : name, parts.join(', ')] : [[name, ...parts].join('   ')];
+      ctx.font = `400 ${far ? 15 : 17}px Jersey, sans-serif`;
+      const w = Math.max(...lines.map((l) => Math.ceil(ctx.measureText(l).width))) + 24;
+      const h = lines.length * 15 + 10;
+      const X = Math.round(sx((b.left + b.right) / 2) - w / 2); const Y = Math.round(sy(b.top + (far ? 22 : 26)) - h / 2);
+      ctx.fillStyle = '#3a2438'; ctx.fillRect(X + 2, Y - 2, w - 4, h + 4); ctx.fillRect(X - 1, Y + 1, w + 2, h - 2);
+      ctx.fillStyle = q?.approval ? '#ffd36b' : chosen ? '#ffe9b8' : '#fff3dc'; ctx.fillRect(X + 2, Y, w - 4, h); ctx.fillRect(X + 1, Y + 1, w - 2, h - 2);
       ctx.fillStyle = b.roof; ctx.fillRect(X + 6, Y + 8, 7, 8);
       ctx.fillStyle = '#3a2438'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-      ctx.fillText(text, X + 17, Y + 13);
+      lines.forEach((l, i) => ctx.fillText(l, X + 17, Y + 13 + i * 15));
     }
   }
 
@@ -574,7 +592,7 @@ export class Stage {
     const r = this.canvas.getBoundingClientRect();
     const dpr = Math.min(3, window.devicePixelRatio || 1);
     if (!r.width || !r.height) return;
-    this.view = { w: r.width, h: r.height, dpr, top: 0 };
+    this.view = { w: r.width, h: r.height, dpr };
     this.canvas.width = Math.round(r.width * dpr);
     this.canvas.height = Math.round(r.height * dpr);
     if (this.fitted) this.fit(); else this.clamp();
@@ -584,15 +602,20 @@ export class Stage {
   }
 
   /** Scales are whole device pixels, so that every sprite pixel has the same size. */
-  private steps(): number[] { const d = this.view.dpr; return Array.from({ length: 24 }, (_, i) => (i + 1) / d).filter((s) => s >= 0.5 && s <= 6); }
+  private steps(): number[] { const d = this.view.dpr; return Array.from({ length: 24 }, (_, i) => (i + 1) / d).filter((s) => s >= 0.5 && s <= 6 && s * W >= this.view.w * 0.98 && s * H >= this.view.h * 0.98); }
+
+  /** After the space has changed. Keeps a view that the owner chose. */
+  refit(): void { if (this.fitted) this.fit(); }
 
   fit(): void {
     const { w, h } = this.view;
-    const ideal = Math.min(w / (CAMPUS.w * TILE), h / ((CAMPUS.h + 0.5) * TILE));
+    const across = w / (CAMPUS.w * TILE); const down = (h - this.inset.top - this.inset.bottom) / ((CAMPUS.h - 2) * TILE);
+    // A narrow screen shows a part of the village at a useful size, and the rest is a swipe away.
+    const ideal = w < 700 ? Math.max(across, down * 0.95) : Math.min(across, down);
     const steps = this.steps();
-    this.cam.scale = steps.filter((s) => s <= ideal * 1.07).at(-1) ?? steps[0]!;
+    this.cam.scale = steps.filter((s) => s <= ideal * 1.09).at(-1) ?? steps[0]!;
     this.cam.x = (CAMPUS.x + CAMPUS.w / 2) * TILE;
-    this.cam.y = (CAMPUS.y + CAMPUS.h / 2) * TILE - 4;
+    this.cam.y = (CAMPUS.y + CAMPUS.h / 2 - 0.4) * TILE - (this.inset.top - this.inset.bottom) / 2 / this.cam.scale;
     this.fitted = true;
     this.clamp();
     this.options.onZoom?.(this.cam.scale);
@@ -604,6 +627,7 @@ export class Stage {
     const now = steps.reduce((best, s, i) => (Math.abs(s - this.cam.scale) < Math.abs(steps[best]! - this.cam.scale) ? i : best), 0);
     const next = steps[Math.max(0, Math.min(steps.length - 1, now + direction))]!;
     if (next === this.cam.scale) return;
+    this.before = null;
     const p = at ?? { x: this.view.w / 2, y: this.view.h / 2 };
     const wx = this.cam.x + (p.x - this.view.w / 2) / this.cam.scale; const wy = this.cam.y + (p.y - this.view.h / 2) / this.cam.scale;
     this.cam.scale = next;
@@ -614,7 +638,7 @@ export class Stage {
     this.wake();
   }
 
-  pan(dx: number, dy: number): void { this.cam.x += dx / this.cam.scale; this.cam.y += dy / this.cam.scale; this.fitted = false; this.clamp(); this.wake(); }
+  pan(dx: number, dy: number): void { this.before = null; this.cam.x += dx / this.cam.scale; this.cam.y += dy / this.cam.scale; this.fitted = false; this.clamp(); this.wake(); }
 
   private clamp(): void {
     const hw = this.view.w / 2 / this.cam.scale; const hh = this.view.h / 2 / this.cam.scale;
@@ -629,8 +653,20 @@ export class Stage {
     if (!t) return;
     const s = this.cam.scale;
     const px = (t.x - this.cam.x) * s + this.view.w / 2; const py = (t.y - this.cam.y) * s + this.view.h / 2;
-    if (px > 60 && px < this.view.w - panel - 60 && py > 90 && py < this.view.h - 80) return;
-    this.cam.x = t.x + panel / 2 / s; this.cam.y = t.y; this.fitted = false; this.clamp(); this.wake();
+    const room = b ? 200 : 70;
+    // Only as far as needed, so that the picture does not jump.
+    const over = (v: number, lo: number, hi: number) => (v < lo ? v - lo : v > hi ? v - hi : 0);
+    const dx = over(px, room, this.view.w - panel - room); const dy = over(py, this.inset.top + 60, this.view.h - this.inset.bottom - 40);
+    if (!dx && !dy) return;
+    this.before ??= { x: this.cam.x, y: this.cam.y, fitted: this.fitted };
+    this.cam.x += dx / s; this.cam.y += dy / s; this.fitted = false; this.clamp(); this.wake();
+  }
+  private before: { x: number; y: number; fitted: boolean } | null = null;
+  /** Goes back to where the view was before a panel moved it, unless the owner has moved it since. */
+  unfocus(): void {
+    if (!this.before) return;
+    if (this.before.fitted) this.fit(); else { this.cam.x = this.before.x; this.cam.y = this.before.y; this.clamp(); }
+    this.before = null;
   }
 
   pickAt(x: number, y: number): Pick | null {
@@ -666,7 +702,7 @@ export class Stage {
       if (this.drag) {
         const dx = p.x - this.drag.x; const dy = p.y - this.drag.y;
         if (!this.drag.moved && Math.hypot(dx, dy) < 5) return;
-        this.drag.moved = true; c.style.cursor = 'grabbing'; this.fitted = false;
+        this.before = null; this.drag.moved = true; c.style.cursor = 'grabbing'; this.fitted = false;
         this.cam.x = this.drag.cx - dx / this.cam.scale; this.cam.y = this.drag.cy - dy / this.cam.scale;
         this.clamp(); this.wake();
         return;

@@ -18,16 +18,16 @@
     "open": "node src/cli.ts open",
     "dev": "node src/cli.ts run --watch-web",
     "build": "node scripts/build-web.ts",
-    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json && tsc -p test/e2e/tsconfig.json",
     "test": "node --test --test-reporter=dot 'test/unit/*.test.ts'",
-    "test:e2e": "node --test --test-concurrency=1 'test/e2e/*.test.ts'",
+    "test:e2e": "npm run -s build && node --test --test-concurrency=3 --test-timeout=60000 'test/e2e/*.test.ts'",
     "test:model": "HIVE_REAL_MODEL=1 node --test 'test/model/*.test.ts'",
     "bench": "node scripts/bench.ts",
     "check": "npm run typecheck && npm test && npm run test:e2e"
   },
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.1",
-    "@fontsource-variable/pixelify-sans": "^5.3.1",
+    "@fontsource/jersey-15": "^5.3.1",
     "esbuild": "^0.28.2",
     "preact": "^11.3.0"
   },
