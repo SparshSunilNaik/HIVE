@@ -21,7 +21,8 @@ Checked on 24 December 2026, on macOS with an Apple M4. There are three kinds of
 | Made by | Anthropic | OpenAI | Earendil Works | Anomaly |
 | License of the tool | Proprietary | Apache-2.0 | MIT | MIT |
 | **HIVE hands work to the tool** | | | | |
-| Repairs a small mistake, tests pass | live | live: ran, but **solved nothing** | live | live |
+| Makes a change that the task describes, tests pass | live, 2 of 2 | live, **1 of 2** | live, 2 of 2 | live, 2 of 2 |
+| Finds and repairs a small mistake by itself | live, **0 of 1** | live, **0 of 1** | live, **0 of 1** | live, **0 of 1** |
 | Reads, changes its copy, hands over a patch | scripted | scripted | scripted | scripted |
 | Reports progress and tokens | scripted | scripted | scripted | scripted |
 | Stops with all its processes | scripted | scripted | scripted | scripted |
@@ -44,7 +45,7 @@ What keeps the tool in its place:
 | HIVE's macOS sandbox around it | yes | no, two cannot be nested | yes | yes |
 | Runs on systems without that sandbox | no | yes, not tested | no | no |
 
-A small local model is a weak programmer. The live results say that the connection works. They say nothing about how good the tools are with their own models. [The laboratory](laboratory.md) has the numbers.
+A small local model is a weak programmer. The live results say that the connection works. They say nothing about how good the tools are with their own models. The first live run was before the sandbox was tightened, the second after it. In the second, the described change took Claude Code 4 minutes, Codex 8 minutes and two runs, Pi 2 minutes and OpenCode 4 minutes. [The laboratory](laboratory.md) has the numbers of the harder task.
 
 You can repeat all of this: `npm run test:tools` for the scripted part, `node test/model/tools.ts` for the live part, `npm test` for the stand-in.
 

@@ -13,7 +13,7 @@ The owner named 26 criteria. Each one has its evidence here, and what is missing
 | 5 | Limits are enforced | met | Tests for tokens, calls, time, runs, workers, memory and processor load |
 | 6 | Architecture for external executors | met | `src/harness`, [adapter guide](../adapters.md) |
 | 7 | Claude Code | met | Live with a local model, and scripted. **Not tested:** with an account |
-| 8 | Codex | met, with a remark | Scripted, complete. Live with a local model it ran correctly, but found no right change. **Not tested:** with an account |
+| 8 | Codex | met, with a remark | Scripted, complete. Live with a local model it succeeded once in two attempts. **Not tested:** with an account |
 | 9 | Pi | met | As Claude Code. Identified as `earendil-works/pi` |
 | 10 | One more tool | met | OpenCode 2, as Claude Code |
 | 11 | Support levels are documented | met | [Integrations](../integrations.md) |

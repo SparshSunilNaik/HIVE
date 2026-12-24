@@ -17,7 +17,7 @@ The preview uses the address path `/HIVE/`, as GitHub Pages does. All links insi
 | Village and characters | Drawn by the code of the app in `web/colony/`. `scripts/build-site.ts` also makes still pictures of them |
 | Demonstration | `site/festival.json`, the event journal of a real run of the scripted demo. Record it again with `node scripts/record-demo.ts` |
 | Numbers | `site/results.json`, from experiments of the laboratory. Measure them again with `node scripts/lab-results.ts` |
-| Coding tools | `site/data.ts`, by hand, from the results in [integrations](integrations.md) |
+| Coding tools | Versions and described changes in `site/data.ts`, by hand. The last column is measured, in `site/results.json` |
 | Pictures of the app | `docs/images/`, from `npm run screenshots` |
 
 The page says that the festival is scripted, which small model was used, and where a swarm did worse. Keep it that way: change a number only by measuring it.
