@@ -5,7 +5,7 @@ import { HARNESSES } from '../src/harness/registry.ts';
 
 const only = process.argv.slice(2);
 const codes = await Promise.all(HARNESS_IDS.filter((id) => !only.length || only.includes(id)).map((id) => new Promise<number>((resolve) => {
-  const child = spawn(process.execPath, ['--test', '--test-reporter=spec', `--test-name-pattern=^${HARNESSES[id].label}$`, 'test/tools/real.test.ts'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, ['--test', '--test-reporter=spec', `--test-name-pattern=^${HARNESSES[id].label}$`, 'test/tools/real.test.ts', 'test/tools/clients.test.ts'], { stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.on('close', (code) => { console.log(out.replace(/^ℹ (suites|cancelled|todo|duration_ms).*\n/gm, '')); resolve(code ?? 1); });

@@ -43,6 +43,9 @@ const EDIT: Record<HarnessId, (path: string) => Say> = {
   pi: (p) => ({ tool: 'edit', args: { path: p, edits: [{ oldText: 'a - b', newText: 'a + b' }] } }), opencode: (p) => ({ tool: 'edit', args: { path: p, oldString: 'a - b', newString: 'a + b' } }),
 };
 
+/** What a model may be offered for reading. Codex reads with commands, inside its own sandbox. */
+const ALLOWED: Record<HarnessId, RegExp> = { claude: /^(Read|Grep|Glob|DeferredToolPlaceholder)$/, codex: /^(exec_command|write_stdin|view_image|request_user_input|update_plan)$/, pi: /^(read|grep|find|ls)$/, opencode: /^(read|grep|glob)$/ };
+
 for (const id of HARNESS_IDS) {
   const h = HARNESSES[id];
   const given = process.env[`HIVE_${id.toUpperCase()}`] ?? '';
@@ -68,6 +71,8 @@ for (const id of HARNESS_IDS) {
         const tools: string[] = [];
         const r = await run(m.url, { onSign: (_c, t) => { if (t) tools.push(t.detail); } });
         assert.equal(r.text, 'It subtracts instead of adding.');
+        const offered = [...new Set(m.asked.flatMap((a) => a.tools))].sort();
+        assert.deepEqual(offered.filter((t) => !ALLOWED[id].test(t)), [], 'the model was offered a tool that HIVE did not allow');
         assert.ok(m.asked.some((a) => a.results.some((t) => t.includes('a - b'))), 'the model got the text of the file');
         assert.ok(tools.some((t) => t.includes('sum.js')), 'HIVE saw what the tool did');
         assert.ok(tools.every((t) => !t.includes(folder)), 'the private folder is not in the journal');

@@ -3,13 +3,13 @@ import type { AddressInfo } from 'node:net';
 
 /** What one request to the scripted model looked like, whatever protocol it used. */
 export interface Asked { api: 'messages' | 'responses' | 'chat'; tools: string[]; prompt: string; results: string[]; schema: boolean; authorization: string; body: any }
-export type Say = { text: string } | { tool: string; args: Record<string, unknown> } | { status: number; message: string } | { hang: true };
+export type Say = { text: string } | { tool: string; args: Record<string, unknown>; namespace?: string } | { status: number; message: string } | { hang: true };
 
 /**
  * A model server without a model. It speaks the three protocols that coding tools use, and answers from a script.
  * With it the real command line programs can be tested in seconds, without an account and without cost.
  */
-export async function scriptedModel(script: (a: Asked, n: number) => Say): Promise<{ url: string; asked: Asked[]; close(): Promise<void> }> {
+export async function scriptedModel(script: (a: Asked, n: number) => Say | Promise<Say>): Promise<{ url: string; asked: Asked[]; close(): Promise<void> }> {
   const asked: Asked[] = [];
   const text = (v: any): string => (typeof v === 'string' ? v : Array.isArray(v) ? v.map(text).join('\n') : v?.text ?? v?.output ?? (v?.content !== undefined ? text(v.content) : ''));
   const server = createServer(async (req, res) => {
@@ -24,11 +24,11 @@ export async function scriptedModel(script: (a: Asked, n: number) => Say): Promi
     const turns: any[] = body.messages ?? (Array.isArray(body.input) ? body.input : [{ role: 'user', content: body.input }]);
     const results = turns.flatMap((t) => (t.role === 'tool' ? [text(t.content)] : /call_output$/.test(t.type ?? '') ? [text(t.output)] : Array.isArray(t.content) ? t.content.filter((c: any) => c.type === 'tool_result').map((c: any) => text(c.content)) : []));
     const ask: Asked = {
-      api, results, body, tools: (body.tools ?? []).map((t: any) => t.name ?? t.function?.name ?? t.type), schema: !!(body.text?.format?.schema ?? body.response_format ?? body.output_config?.format),
+      api, results, body, tools: (body.tools ?? []).flatMap((t: any) => (t.type === 'namespace' ? t.tools.map((x: any) => `${t.name}/${x.name}`) : [t.name ?? t.function?.name ?? t.type])), schema: !!(body.text?.format?.schema ?? body.response_format ?? body.output_config?.format),
       prompt: [text(body.system ?? body.instructions ?? ''), ...turns.map((t) => text(t.content ?? ''))].join('\n'), authorization: String(req.headers.authorization ?? req.headers['x-api-key'] ?? ''),
     };
     asked.push(ask);
-    const say = script(ask, asked.length);
+    const say = await script(ask, asked.length);
     if ('hang' in say) return;
     if ('status' in say) return json(say.status, { type: 'error', error: { type: 'api_error', message: say.message } });
     if (body.stream === false || (body.stream === undefined && api !== 'chat')) return json(200, whole(api, say, body.model));
@@ -52,7 +52,7 @@ function whole(api: Asked['api'], say: Answer, model: string): unknown {
 }
 const responseUsage = { input_tokens: USAGE.in, input_tokens_details: { cached_tokens: 0 }, output_tokens: USAGE.out, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: USAGE.in + USAGE.out };
 const item = (id: string, say: Answer) => ('tool' in say
-  ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: say.tool, arguments: JSON.stringify(say.args), status: 'completed' }
+  ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: say.tool, ...(say.namespace ? { namespace: say.namespace } : {}), arguments: JSON.stringify(say.args), status: 'completed' }
   : { type: 'message', id: `msg_${id}`, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: say.text, annotations: [] }] });
 
 function stream(res: ServerResponse, api: Asked['api'], say: Answer, model: string): void {
