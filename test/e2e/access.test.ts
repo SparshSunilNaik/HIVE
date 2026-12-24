@@ -67,3 +67,22 @@ test('the key leaves the address bar and settings survive a reload', async () =>
   assert.equal(await page.getByLabel(/^Workers/).inputValue(), '4');
   assert.equal((await h.api('GET', '/snapshot')).settings.appearance.time, 'night');
 });
+
+test('a website cannot replace the saved key with a made-up one', async () => {
+  const { page } = await h.open();
+  await page.goto(`${h.url}/#key=${'A'.repeat(43)}`);
+  await page.reload();
+  await page.getByRole('link', { name: 'New mission' }).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('hive.key')), h.key);
+  assert.doesNotMatch(page.url(), /key=/);
+});
+
+test('endlessly nested text from a model does not break the page', async () => {
+  const t = (await h.api('GET', '/templates')).find((v: any) => v.id === 'packing');
+  const m = await h.api('POST', '/missions', { template: 'packing', objective: `${'>'.repeat(3900)} pack well`, inputs: t.sampleInputs });
+  await h.api('POST', `/missions/${m.id}/start`, { planHash: m.planHash, scopes: m.requiredScopes });
+  await until(async () => (await h.api('GET', `/missions/${m.id}`)).mission.state === 'completed', 'mission');
+  const { page, errors } = await h.open({ path: `#/missions/${m.id}` });
+  await page.locator('.paper blockquote').first().waitFor();
+  assert.deepEqual(errors, []);
+});

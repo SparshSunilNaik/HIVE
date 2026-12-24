@@ -122,6 +122,8 @@ export function Markdown({ text }: { text: string }) {
   return <div class="md">{useMemo(() => blocks(text.replace(/\r/g, '').split('\n')), [text])}</div>;
 }
 function inline(s: string): ComponentChildren[] {
+  // The pattern below can be slow on very long lines with many open brackets.
+  if (s.length > 6000) return [s];
   const out: ComponentChildren[] = [];
   const pattern = /`([^`]+)`|\*\*([^*]+(?:\*[^*]+)*)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|!?\[([^\]]*)\]\(([^)\s]+)\)/g;
   let last = 0;
@@ -136,7 +138,9 @@ function inline(s: string): ComponentChildren[] {
   if (last < s.length) out.push(s.slice(last));
   return out;
 }
-function blocks(lines: string[]): ComponentChildren[] {
+function blocks(lines: string[], depth = 0): ComponentChildren[] {
+  // Text from a model may nest without end.
+  if (depth > 8) return [<p>{lines.join(' ')}</p>];
   const out: ComponentChildren[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -157,7 +161,7 @@ function blocks(lines: string[]): ComponentChildren[] {
     else if (/^\s*>/.test(line)) {
       const body: string[] = [];
       while (i < lines.length && /^\s*>/.test(lines[i]!)) body.push(lines[i++]!.replace(/^\s*>\s?/, ''));
-      out.push(<blockquote>{blocks(body)}</blockquote>);
+      out.push(<blockquote>{blocks(body, depth + 1)}</blockquote>);
     } else if (line.includes('|') && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] ?? '')) {
       const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
       const head = cells(line);
@@ -182,7 +186,7 @@ function blocks(lines: string[]): ComponentChildren[] {
         i++;
       }
       const L = ordered ? 'ol' : 'ul';
-      out.push(<L>{items.map((it) => <li>{it.length === 1 ? inline(it[0]!) : [...inline(it[0]!), ...blocks(it.slice(1))]}</li>)}</L>);
+      out.push(<L>{items.map((it) => <li>{it.length === 1 ? inline(it[0]!) : [...inline(it[0]!), ...blocks(it.slice(1), depth + 1)]}</li>)}</L>);
     } else {
       const body = [line];
       i++;

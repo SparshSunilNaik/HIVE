@@ -13,7 +13,8 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
   const { db } = store;
   const deps = db.all('SELECT t.*, b.data, a.media_type FROM deps d JOIN tasks t ON t.id = d.needs JOIN artifacts a ON a.id = t.artifact_id JOIN blobs b ON b.sha256 = a.sha256 WHERE d.task_id = ? ORDER BY t.ord', taskId);
   const body = deps.filter((d) => d.role !== 'verifier' && d.role !== 'critic' && d.media_type === 'text/markdown').map((d) => d.data as string).join('\n\n');
-  const evidence = deps.flatMap((d) => { try { const e = JSON.parse(d.data).evidence; return Array.isArray(e) ? e : []; } catch { return []; } }) as { id: string; quote: string; source: string }[];
+  // Only the list that code numbered counts. The same shape in the text of a model is just text.
+  const evidence = deps.filter((d) => JSON.parse(d.spec).tool?.name === 'number_evidence').flatMap((d) => { try { const e = JSON.parse(d.data).evidence; return Array.isArray(e) ? e : []; } catch { return []; } }) as { id: string; quote: string; source: string }[];
 
   const tasks = new Map(store.tasks(mission.id).map((t) => [t.id, t]));
   const keys = new Map([...tasks.values()].map((t) => [t.key, t]));

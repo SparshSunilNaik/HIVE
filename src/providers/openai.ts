@@ -1,4 +1,4 @@
-import { HiveError } from '../server/errors.ts';
+import { HiveError, redact } from '../server/errors.ts';
 import { lines, request } from './http.ts';
 import { estimateTokens, type GenerateRequest, type GenerateResult, type Health, type Provider } from './types.ts';
 
@@ -39,20 +39,20 @@ export function openai(baseUrl: string, key: string | undefined = process.env.HI
         if (data === '[DONE]') break;
         let part: any;
         try { part = JSON.parse(data); } catch { throw new HiveError('provider_error', 'The server sent an answer that HIVE cannot read.'); }
-        if (part.error) throw new HiveError('provider_error', `The server reported: ${String(part.error.message ?? part.error).slice(0, 200)}`);
+        if (part.error) throw new HiveError('provider_error', `The server reported: ${redact(String(part.error.message ?? part.error).slice(0, 5000)).slice(0, 200)}`);
         text += part.choices?.[0]?.delta?.content ?? '';
         finish = part.choices?.[0]?.finish_reason ?? finish;
         usage = part.usage ?? usage;
         onProgress(text.length);
       }
-      if (finish === 'length') throw new HiveError('invalid_output', 'The model reached its output limit before it finished.');
       if (!finish) throw new HiveError('provider_error', 'The server stopped before the answer was complete.');
       const measured = Number.isFinite(usage?.prompt_tokens) && Number.isFinite(usage?.completion_tokens);
-      return {
-        text, model: req.model, measured,
+      const used = {
         promptTokens: measured ? usage.prompt_tokens : estimateTokens(req.system + req.prompt),
         completionTokens: measured ? usage.completion_tokens : estimateTokens(text),
       };
+      if (finish === 'length') throw new HiveError('invalid_output', 'The model reached its output limit before it finished.', used);
+      return { text, model: req.model, measured, ...used };
     },
   };
 }

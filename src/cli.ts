@@ -34,6 +34,11 @@ async function running(): Promise<Lock | null> {
 }
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const isHive = (pid: number): boolean => alive(pid) && spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).stdout.includes('cli.ts run');
+/** A busy HIVE may answer too late. Its data must not be replaced under it, so its process counts too. */
+async function mustBeStopped(): Promise<void> {
+  const lock = readLock();
+  if (await running() || (lock && isHive(lock.pid))) fail('Stop HIVE first: npm stop');
+}
 const link = (p: number): string => `http://127.0.0.1:${p}/#key=${accessKey()}`;
 const openBrowser = (url: string) => {
   const [command, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['explorer.exe', [url]] : ['xdg-open', [url]];
@@ -124,11 +129,11 @@ const commands: Record<string, () => Promise<void>> = {
     const name = process.argv[3];
     const { listBackups, restoreBackup } = await import('./server/backup.ts');
     if (!name) return say(listBackups(dataDir).map((b) => b.name).join('\n') || 'There are no backups yet.');
-    if (await running()) fail('Stop HIVE first: npm stop');
+    await mustBeStopped();
     say(`Restored ${name}. The earlier data is kept as ${restoreBackup(dataDir, name)}`);
   },
   async 'new-key'() {
-    if (await running()) fail('Stop HIVE first: npm stop');
+    await mustBeStopped();
     rmSync(keyFile, { force: true });
     accessKey();
     say('There is a new access key. Open HIVE again with: npm start');

@@ -38,8 +38,10 @@ export function duration(ms: number | null | undefined): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;
   const s = ms / 1000;
   if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
-  const m = Math.floor(s / 60);
-  return m < 60 ? `${m} min ${Math.round(s % 60)} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  const all = Math.round(s);
+  const m = Math.floor(all / 60);
+  const [big, small] = m < 60 ? [`${m} min`, all % 60 ? `${all % 60} s` : ''] : [`${Math.floor(m / 60)} h`, m % 60 ? `${m % 60} min` : ''];
+  return small ? `${big} ${small}` : big;
 }
 export const count = (n: number): string => n.toLocaleString('en-US');
 export const plural = (n: number, one: string, many = `${one}s`): string => `${count(n)} ${n === 1 ? one : many}`;

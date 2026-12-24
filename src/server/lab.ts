@@ -163,7 +163,7 @@ export class Lab {
   cancel(): void {
     if (!this.active) throw new HiveError('invalid_state', 'No experiment is running.');
     this.active.cancelled = true;
-    this.active.engine?.emergencyStop();
+    this.active.engine?.cancelAll();
   }
 
   get running(): boolean { return this.active !== null; }
@@ -210,10 +210,12 @@ export class Lab {
       for (const job of c.jobs()) {
         const cpu = process.cpuUsage();
         const from = performance.now();
-        const m = await engine.finished(engine.launch({ title: job.title, objective: job.objective ?? job.title, tasks: job.tasks, mode: job.mode, strategy: job.strategy, inputs: job.inputs ?? [], budget, model }).id);
+        const m = await engine.finished(engine.launch({ title: job.title, objective: job.objective ?? job.title, tasks: job.tasks, mode: job.mode, strategy: job.strategy, inputs: job.inputs ?? [], budget, model }).id, true);
         const wall = performance.now() - from;
         const used = process.cpuUsage(cpu);
         if (active.cancelled) return;
+        // Nobody would resume it, so a pause ends the experiment with its reason.
+        if (m.state === 'paused') throw new HiveError('invalid_state', m.error ?? 'The mission was paused.');
         run.wallMs += wall; run.jobs++;
         if (m.state === 'completed') run.completed++;
         if (job.grade(engine, m)) run.correct++;
@@ -221,7 +223,6 @@ export class Lab {
         into.tasks += m.usage.retries + engine.store.tasks(m.id).length; into.retries += m.usage.retries; into.messages += m.usage.messages;
         into.modelCalls += m.usage.modelCalls; into.tokens += m.usage.promptTokens + m.usage.completionTokens;
         into.cpuMs += (used.user + used.system) / 1000;
-        if (m.state === 'paused') throw new HiveError('internal', m.error ?? 'The mission was paused.');
       }
       into.runs.push(run);
       into.jobs += run.jobs; into.correct += run.correct; into.completed += run.completed;

@@ -2,14 +2,16 @@ import type { HiveEvent, Runtime } from '../src/shared/contracts.ts';
 
 const STORE = 'hive.key';
 
-/** Takes the key from the address once, then removes it from there. It stays in this origin, port included. */
-export function takeKey(): string {
-  const found = /[#&]key=([A-Za-z0-9_-]{20,})/.exec(location.hash);
-  if (found) {
-    localStorage.setItem(STORE, found[1]!);
-    history.replaceState(null, '', '/#/colony');
-  }
-  return localStorage.getItem(STORE) ?? '';
+/**
+ * Takes the key from the address once, then removes it from there. It stays in this origin, port included.
+ * Any website can open this page with a made-up key, so a key replaces the saved one only when HIVE accepts it.
+ */
+export async function takeKey(): Promise<void> {
+  const found = /[#&]key=([A-Za-z0-9_-]{20,})/.exec(location.hash)?.[1];
+  if (!found) return;
+  history.replaceState(null, '', '/#/colony');
+  const valid = await fetch('/api/templates', { headers: { authorization: `Bearer ${found}` } }).then((r) => r.ok).catch(() => false);
+  if (valid || !localStorage.getItem(STORE)) localStorage.setItem(STORE, found);
 }
 export const forgetKey = (): void => localStorage.removeItem(STORE);
 export const saveKey = (key: string): void => localStorage.setItem(STORE, key);

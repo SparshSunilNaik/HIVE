@@ -66,9 +66,9 @@ function Locked() {
   </div>;
 }
 
-takeKey();
+await takeKey();
 // A second click on the link from the terminal brings a key while the page is open.
-addEventListener('hashchange', () => { if (/[#&]key=/.test(location.hash)) { takeKey(); location.reload(); } });
+addEventListener('hashchange', () => { if (/[#&]key=/.test(location.hash)) void takeKey().then(() => location.reload()); });
 watch((events) => { if (events && store.settings?.appearance.sound && !document.hidden) chime(events); });
 const root = document.getElementById('app')!;
 root.textContent = '';

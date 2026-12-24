@@ -9,6 +9,7 @@ import { createBackup, listBackups } from './backup.ts';
 import { eventFromRow, type Param } from './db.ts';
 import type { Engine } from './engine.ts';
 import { HiveError, asHiveError } from './errors.ts';
+import { isRemote } from './graph.ts';
 import { Lab } from './lab.ts';
 import { validate, type Schema } from './schema.ts';
 import { toTask } from './store.ts';
@@ -38,7 +39,7 @@ const CREATE = obj({
   title: str(120), objective: str(LIMITS.objectiveChars, 3), template: { ...str(40), nullable: true }, strategy: { type: 'string', enum: ['direct', 'pipeline', 'map_reduce', 'planner_executor_verifier', 'competing', 'hierarchical'] },
   mode: { type: 'string', enum: ['simulation', 'deterministic', 'live'] }, constraints: list(str(400, 1), 20), acceptance: list(str(400, 1), 20),
   inputs: list(obj({ name: { ...str(120, 1), pattern: '^[^/\\\\\\p{Cc}]+$' }, mediaType: str(80), text: str(LIMITS.inputBytes) }, ['name', 'mediaType', 'text']), LIMITS.inputs),
-  workspace: { ...str(1000), nullable: true }, budget: BUDGET, seed: int(0, 2 ** 31 - 1), gateFinal: bool,
+  workspace: { ...str(1000), nullable: true }, budget: BUDGET, seed: int(0, 2 ** 31 - 1), gateFinal: bool, allowRemoteDraft: bool,
 }, ['objective']);
 const URL_TEXT: Schema = { ...str(300), pattern: '^(https?://[^\\s@?#]+)?$' };
 const SETTINGS = obj({
@@ -70,7 +71,7 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
       return { version: VERSION, seq: db.lastSeq(), agents: store.agents(), roles: store.roles(), missions: missions.map((m) => store.mission(m.id)), tasks: show.flatMap((m) => store.tasks(m.id)), runtime: engine.runtime(), settings: engine.settings };
     }],
     ['GET', /^\/api\/templates$/, () => TEMPLATES],
-    ['GET', /^\/api\/provider$/, async () => { const s = engine.settings; return { provider: s.provider, keyConfigured: !!process.env.HIVE_OPENAI_API_KEY, ...(await engine.provider().health()) }; }],
+    ['GET', /^\/api\/provider$/, async () => { const s = engine.settings; return { provider: s.provider, remote: isRemote(s), keyConfigured: !!process.env.HIVE_OPENAI_API_KEY, ...(await engine.provider().health()) }; }],
     ['POST', /^\/api\/missions$/, async (c) => engine.create(await body<CreateMission>(c, CREATE))],
     ['GET', new RegExp(`^/api/missions/${id}$`), (c) => engine.detail(c.params[0]!)],
     ['DELETE', new RegExp(`^/api/missions/${id}$`), (c) => { engine.remove(c.params[0]!); return {}; }],

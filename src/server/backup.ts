@@ -43,10 +43,11 @@ export function restoreBackup(dataDir: string, name: string): string {
   if (state !== 'ok') { rmSync(incoming); throw new HiveError('internal', 'This backup is damaged, so nothing was changed.'); }
   const kept = `${target}.before-restore-${Date.now()}`;
   if (existsSync(target)) {
-    new Db(target).close(); // folds the write-ahead log into the file
+    // Folds the write-ahead log into the file. A damaged file cannot be opened, and is the best reason to restore.
+    try { new Db(target).close(); } catch { /* kept as it is */ }
     renameSync(target, kept);
   }
-  for (const suffix of ['-wal', '-shm']) rmSync(target + suffix, { force: true });
+  for (const suffix of ['-wal', '-shm']) if (existsSync(target + suffix)) renameSync(target + suffix, kept + suffix);
   renameSync(incoming, target);
   chmodSync(target, 0o600);
   return kept;

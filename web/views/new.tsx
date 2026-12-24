@@ -23,6 +23,7 @@ export function NewMission({ template }: { template: string | null }) {
   const [acceptance, setAcceptance] = useState('');
   const [gateFinal, setGate] = useState(false);
   const [budget, setBudget] = useState<Partial<Budget>>({});
+  const [remoteDraft, setRemoteDraft] = useState(false);
   const [busy, setBusy] = useState(false);
   const [paste, setPaste] = useState('');
   useEffect(() => { attempt(() => get<TemplateInfo[]>('/templates')).then((v) => v && setList(v)); get('/provider').then(setHealth).catch(() => {}); }, []);
@@ -65,19 +66,20 @@ export function NewMission({ template }: { template: string | null }) {
   });
   const create = async () => {
     setBusy(true);
-    const request: CreateMission = { objective, template: t?.id ?? null, constraints: lines(constraints), acceptance: lines(acceptance), gateFinal, budget, ...(t ? {} : { mode: 'live' }), ...(strategy ? { strategy } : {}), ...(needs === 'folder' ? { workspace } : {}), ...(inputs.length && !t?.demo && needs !== 'folder' ? { inputs } : {}) };
+    const request: CreateMission = { objective, template: t?.id ?? null, constraints: lines(constraints), acceptance: lines(acceptance), gateFinal, budget, ...(remoteDraft ? { allowRemoteDraft: true } : {}), ...(t ? {} : { mode: 'live' }), ...(strategy ? { strategy } : {}), ...(needs === 'folder' ? { workspace } : {}), ...(inputs.length && !t?.demo && needs !== 'folder' ? { inputs } : {}) };
     const m = await attempt(() => post<Mission>('/missions', request));
     setBusy(false);
     if (m) { setMission(m); location.hash = `#/missions/${m.id}`; }
   };
-  const blocked = objective.trim().length < 3 ? 'Write an objective first.' : needs === 'folder' && !workspace.trim() ? 'Enter a folder first.' : (needs === 'csv' || needs === 'json') && !inputs.length ? 'Add a file first.' : t?.id === 'documents' && !inputs.length ? 'Add at least one document first.' : null;
+  const drafts = live && (strategy || t?.strategy) === 'planner_executor_verifier';
+  const blocked = objective.trim().length < 3 ? 'Write an objective first.' : needs === 'folder' && !workspace.trim() ? 'Enter a folder first.' : (needs === 'csv' || needs === 'json') && !inputs.length ? 'Add a file first.' : t?.id === 'documents' && !inputs.length ? 'Add at least one document first.' : drafts && health?.remote && !remoteDraft ? 'Allow the draft first, or choose another way to work.' : null;
 
   return <>
     <Link to="/new" icon="back">Other ideas</Link>
     <div class="head"><div><h1>{t?.title ?? 'New mission'}</h1>{t && <p class="lead">{t.summary}</p>}</div><ModeTag mode={t?.mode ?? 'live'} /></div>
     <div class="form">
       <p class="hint">{MODES[t?.mode ?? 'live'].about}</p>
-      {live && health && (health.ok && model ? <p class="note"><Icon name="bolt" /> Uses {model}{health.provider === 'openai' ? ' on a remote server' : ' on this computer'}. <a href="#/settings">Change</a></p> : <p class="note bad"><Icon name="warn" /> <span>{health.ok ? 'The model server has no chat model.' : health.detail} You can set this up in <a href="#/settings">Settings</a>. Missions marked "Ordinary code" work without a model.</span></p>)}
+      {live && health && (health.ok && model ? <p class="note"><Icon name="bolt" /> Uses {model}{health.remote ? ' on a server that is not this computer' : ' on this computer'}. <a href="#/settings">Change</a></p> : <p class="note bad"><Icon name="warn" /> <span>{health.ok ? 'The model server has no chat model.' : health.detail} You can set this up in <a href="#/settings">Settings</a>. Missions marked "Ordinary code" work without a model.</span></p>)}
       {!t?.demo && <Field label="Objective"><textarea rows={3} maxLength={LIMITS.objectiveChars} value={objective} onInput={(e) => setObjective(e.currentTarget.value)} /></Field>}
       {needs === 'folder' && <Field label="Folder" hint="The full path of one project folder. HIVE only reads it, and only during this mission."><input type="text" spellcheck={false} placeholder="/Users/you/projects/garden" value={workspace} onInput={(e) => setWorkspace(e.currentTarget.value)} /></Field>}
       {['text', 'csv', 'json'].includes(needs) && <div class="inputs"><h2>{needs === 'csv' ? 'Table' : needs === 'json' ? 'Items' : 'Documents'}{!t && <small> (optional)</small>}</h2>
@@ -96,7 +98,8 @@ export function NewMission({ template }: { template: string | null }) {
           <NumberField label="Tokens" min={1000} max={10_000_000} value={budget.maxTokens ?? s.settings!.budget.maxTokens} onCommit={(n) => setBudget({ ...budget, maxTokens: n })} /></>}
           <NumberField label="Working time" unit="minutes" min={1} max={1440} value={Math.round((budget.maxDurationMs ?? s.settings!.budget.maxDurationMs) / 60_000)} onCommit={(n) => setBudget({ ...budget, maxDurationMs: n * 60_000 })} />
         </div></details>}
-      <div class="actions end"><Button kind="main" disabled={busy || !!blocked || size > LIMITS.inputBytes} onClick={create}>{busy ? 'Planning…' : 'Make a plan'}</Button><span class="hint">{blocked ?? 'You see the plan before anything starts.'}</span></div>
+      {drafts && health?.remote && <Switch label="Let the remote model draft the plan" hint="Sends your objective and the beginning of each document to that server now, before you review the plan." checked={remoteDraft} onChange={setRemoteDraft} />}
+      <div class="actions end"><Button kind="main" disabled={busy || !!blocked || size > LIMITS.inputBytes} onClick={create}>{busy ? 'Planning…' : 'Make a plan'}</Button><span class="hint">{blocked ?? (drafts ? 'One or two model calls draft the plan now. You review it before any agent starts.' : 'You see the plan before anything starts.')}</span></div>
     </div>
   </>;
 }

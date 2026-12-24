@@ -326,6 +326,8 @@ export interface CreateMission {
   budget?: Partial<Budget>;
   seed?: number;
   gateFinal?: boolean;
+  /** The owner agrees that a model server outside this computer sees the objective and documents to draft the plan. */
+  allowRemoteDraft?: boolean;
 }
 
 export const isTerminalTask = (s: TaskState): boolean => TERMINAL_TASK.includes(s);

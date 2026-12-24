@@ -1,4 +1,4 @@
-import { HiveError } from '../server/errors.ts';
+import { HiveError, redact } from '../server/errors.ts';
 import { lines, request } from './http.ts';
 import { estimateTokens, type GenerateRequest, type GenerateResult, type Health, type Provider } from './types.ts';
 
@@ -42,20 +42,20 @@ export function ollama(baseUrl: string): Provider {
       for await (const line of lines(response, signal)) {
         let part: any;
         try { part = JSON.parse(line); } catch { throw new HiveError('provider_error', 'Ollama sent an answer that HIVE cannot read.'); }
-        if (part.error) throw new HiveError('provider_error', `Ollama: ${String(part.error).slice(0, 200)}`);
+        if (part.error) throw new HiveError('provider_error', `Ollama: ${redact(String(part.error).slice(0, 5000)).slice(0, 200)}`);
         // `message.thinking` is private model reasoning. It is dropped here and never stored.
         text += part.message?.content ?? '';
         onProgress(text.length);
         if (part.done) last = part;
       }
       if (!last) throw new HiveError('provider_error', 'Ollama stopped before the answer was complete.');
-      if (last.done_reason === 'length') throw new HiveError('invalid_output', 'The model reached its output limit before it finished.');
       const measured = Number.isFinite(last.prompt_eval_count) && Number.isFinite(last.eval_count);
-      return {
-        text, model: req.model, measured,
+      const usage = {
         promptTokens: measured ? last.prompt_eval_count : estimateTokens(req.system + req.prompt),
         completionTokens: measured ? last.eval_count : estimateTokens(text),
       };
+      if (last.done_reason === 'length') throw new HiveError('invalid_output', 'The model reached its output limit before it finished.', usage);
+      return { text, model: req.model, measured, ...usage };
     },
 
     async unload(model: string): Promise<void> {

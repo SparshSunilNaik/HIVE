@@ -13,10 +13,15 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   conflict: 409, invalid_state: 409, limit_exceeded: 429, provider_unavailable: 503,
 };
 
+export interface TokenUse { promptTokens: number; completionTokens: number }
+
 export class HiveError extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  /** Tokens a model used before the failure, when the server reported them. */
+  readonly usage?: TokenUse;
+  constructor(code: ErrorCode, message: string, usage?: TokenUse) {
     super(message);
+    if (usage) this.usage = usage;
     this.name = 'HiveError';
     this.code = code;
   }
@@ -40,11 +45,14 @@ const SECRETS = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g,
 ];
-const ASSIGNED = /\b((?:api[_-]?key|secret|password|passwd|token|access[_-]?key)\s*["']?\s*[:=]\s*["']?)([^\s"',;]{8,})/gi;
+const ASSIGNED = /\b((?:api[_-]?key|secret|password|passwd|token|access[_-]?key)\s{0,4}["']?\s{0,4}[:=]\s{0,4}["']?)([^\s"',;]{8,})/gi;
 
 /** Removes well-known credential shapes. A safety net for logs and events, not a guarantee. */
 export function redact(text: string): string {
   let out = text;
+  // The key of the model server in any shape: a server may repeat it in an error.
+  const key = process.env.HIVE_OPENAI_API_KEY;
+  if (key && key.length >= 6) out = out.replaceAll(key, '[redacted]');
   for (const pattern of SECRETS) out = out.replace(pattern, '[redacted]');
   return out.replace(ASSIGNED, '$1[redacted]');
 }

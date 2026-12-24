@@ -12,7 +12,7 @@ import { fixture } from '../providers/fixture.ts';
 import { ollama } from '../providers/ollama.ts';
 import { openai } from '../providers/openai.ts';
 import { abortReason } from '../providers/http.ts';
-import type { Provider } from '../providers/types.ts';
+import { estimateTokens, type GenerateRequest, type GenerateResult, type Provider } from '../providers/types.ts';
 import { checkWorkspace } from '../tools/files.ts';
 import { ToolPool } from '../tools/pool.ts';
 import { TOOLS, type ToolContext } from '../tools/registry.ts';
@@ -20,7 +20,7 @@ import { runChecks, type CheckRecord, type Produced } from './check.ts';
 import { Db } from './db.ts';
 import { deliverable } from './deliverable.ts';
 import { festival, rush } from './demo.ts';
-import { HiveError, asHiveError, redact } from './errors.ts';
+import { HiveError, asHiveError, redact, type TokenUse } from './errors.ts';
 import { Governor, effectiveLimits } from './governor.ts';
 import { isRemote, layers, planHash, requiredScopes, taskScopes, validatePlan } from './graph.ts';
 import { buildPlan, needsModelPlan, suggestStrategy, type ModelPlan, type Plan, type PlanRequest } from './plans.ts';
@@ -72,7 +72,7 @@ export class Engine {
   private clock = 0;
   private timers = new Map<string, NodeJS.Timeout>();
   private watchdog: NodeJS.Timeout | null = null;
-  private waiters = new Map<string, ((m: Mission) => void)[]>();
+  private waiters = new Map<string, { resolve: (m: Mission) => void; orPaused: boolean }[]>();
   private pulses = new Set<(p: { taskId: string; missionId: string; chars: number }) => void>();
   private simHold = new Map<string, number>();
   private hold: string | null = null;
@@ -216,7 +216,10 @@ export class Engine {
     const inputs = request.inputs ?? [];
     if (new Set(inputs.map((i) => i.name)).size !== inputs.length) throw new HiveError('invalid_input', 'Two inputs have the same name.');
     if (inputs.reduce((s, i) => s + Buffer.byteLength(i.text), 0) > LIMITS.inputBytes) throw new HiveError('limit_exceeded', 'The inputs are larger than 2 MB in total.');
-    const strategy = request.strategy ?? (template ? template.strategy : suggestStrategy(request.objective, inputs));
+    const suggested = request.strategy ?? (template ? template.strategy : suggestStrategy(request.objective, inputs));
+    // A drafted plan needs a model before the owner has seen any plan. Text leaves this computer only with an explicit yes.
+    const remoteDraft = isRemote(this.settings) && !request.allowRemoteDraft;
+    const strategy = remoteDraft && !request.strategy && !template && suggested === 'planner_executor_verifier' ? 'pipeline' : suggested;
     const mode = template?.demo ? 'simulation' : request.mode ?? template?.mode ?? 'live';
     const plan: PlanRequest = {
       objective: request.objective.trim(), constraints: request.constraints ?? [], acceptance: request.acceptance ?? [], inputs, strategy, mode,
@@ -227,8 +230,9 @@ export class Engine {
     const title = request.title?.trim() || (template && request.objective.trim() === template.objective ? template.title : firstWords(request.objective));
 
     if (needsModelPlan(plan)) {
+      if (remoteDraft) throw new HiveError('forbidden', REMOTE_DRAFT);
       const model = await this.pickModel();
-      const mission = this.insert({ title, request: plan, budget, model, state: 'planning', strategy, mode });
+      const mission = this.insert({ title, request: plan, budget, model, state: 'planning', strategy, mode, options: { remoteDraft: request.allowRemoteDraft === true } });
       this.pump();
       return mission;
     }
@@ -319,7 +323,11 @@ export class Engine {
       this.store.patchMission(id, { state: 'paused', running_since: null, usage: JSON.stringify(usage), error: reason });
       this.db.event('mission.paused', { mission: id }, { reason });
     });
-    return this.store.mission(id);
+    const paused = this.store.mission(id);
+    const waiting = this.waiters.get(id) ?? [];
+    this.waiters.set(id, waiting.filter((w) => !w.orPaused));
+    for (const w of waiting) if (w.orPaused) w.resolve(paused);
+    return paused;
   }
 
   resume(id: string): Mission {
@@ -406,11 +414,16 @@ export class Engine {
     return { mission: this.store.mission(id), tasks: this.store.tasks(id), artifacts: this.store.artifacts(id), verifications: this.store.verifications(id) };
   }
 
-  /** Resolves when the mission has ended. */
-  finished(id: string): Promise<Mission> {
+  /** Resolves when the mission has ended, or also when it pauses, for callers that nobody would resume. */
+  finished(id: string, orPaused = false): Promise<Mission> {
     const m = this.store.mission(id);
-    if (isTerminalMission(m.state)) return Promise.resolve(m);
-    return new Promise((resolve) => this.waiters.set(id, [...(this.waiters.get(id) ?? []), resolve]));
+    if (isTerminalMission(m.state) || (orPaused && m.state === 'paused')) return Promise.resolve(m);
+    return new Promise((resolve) => this.waiters.set(id, [...(this.waiters.get(id) ?? []), { resolve, orPaused }]));
+  }
+
+  /** Ends every mission of this engine. For the laboratory, whose engines live only as long as one measurement. */
+  cancelAll(): void {
+    for (const { id } of this.db.all("SELECT id FROM missions WHERE state NOT IN ('completed', 'failed', 'cancelled')")) this.cancel(id);
   }
 
   // ── Emergency stop, runtime state, shutdown ────────────────────────────
@@ -573,7 +586,10 @@ export class Engine {
 
   private choose(role: RoleId, missionId: string, avoid: string | null, maxAgents: number): { resident: Resident; standIn: boolean } | null {
     const crew = this.crew(missionId);
-    const full = crew.size >= maxAgents;
+    // Agents that left the colony no longer count, or their mission could wait for them forever.
+    let here = 0;
+    for (const id of crew) if (this.residents.has(id)) here++;
+    const full = here >= maxAgents;
     let best: Resident | null = null;
     let fallback: Resident | null = null;
     const better = (a: Resident, b: Resident | null) => !b || Number(a.agent.id === avoid) - Number(b.agent.id === avoid) < 0 || ((a.agent.id === avoid) === (b.agent.id === avoid) && a.lastUsed < b.lastUsed);
@@ -624,7 +640,7 @@ export class Engine {
     let courier: Resident | null = null;
     for (const r of this.residents.values()) if (r.agent.role === 'courier' && (!courier || r.lastUsed < courier.lastUsed)) courier = r;
     if (courier) courier.lastUsed = ++this.clock;
-    const summary = redact(m.summary).slice(0, 300);
+    const summary = redact(m.summary.slice(0, 4000)).slice(0, 300);
     this.db.run('INSERT INTO messages (mission_id, type, from_agent, to_agent, courier, from_task, to_task, artifact_id, summary, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       missionId, type, m.from ?? null, m.to ?? null, courier?.agent.id ?? null, m.fromTask ?? null, m.toTask ?? null, m.artifact ?? null, summary, Date.now());
     this.store.addUsage(missionId, { messages: 1 });
@@ -731,18 +747,15 @@ export class Engine {
     const model = custom?.model || this.settings.roleModels[spec.role] || mission.model || await this.pickModel();
     if (Math.ceil((system.length + prompt.length) / 4) + this.settings.outputTokens > this.settings.contextTokens) throw new HiveError('context_exceeded', 'The material does not fit into the context of the model. Raise the context size or use fewer inputs.');
     this.db.run('UPDATE tasks SET model = ? WHERE id = ? AND lease = ?', model, row.id, r.lease);
-    this.store.addUsage(mission.id, { modelCalls: 1 });
     let lastPulse = 0;
-    const answer = await this.provider().generate({
+    const count = (u: TokenUse) => this.db.run('UPDATE attempts SET prompt_tokens = ?, completion_tokens = ? WHERE task_id = ? AND lease = ?', u.promptTokens, u.completionTokens, row.id, r.lease);
+    const answer = await this.call(mission.id, {
       model, system, prompt, schema: toJsonSchema(OUTPUT_SCHEMAS[spec.output]), schemaName: spec.output, maxTokens: this.settings.outputTokens, contextTokens: this.settings.contextTokens,
       temperature: row.attempt > 0 ? 0.5 : 0.2, seed: (mission.seed + hash32(spec.key) + row.attempt) % 2 ** 31, keepAlive: effectiveLimits(this.settings).keepAlive,
     }, r.controller.signal, (chars) => {
       r.lastBeat = Date.now();
       if (r.lastBeat - lastPulse > 500) { lastPulse = r.lastBeat; for (const p of this.pulses) p({ taskId: row.id, missionId: mission.id, chars }); }
-    });
-    // Usage counts even when the answer is rejected.
-    this.store.addUsage(mission.id, { promptTokens: answer.promptTokens, completionTokens: answer.completionTokens });
-    this.db.run('UPDATE attempts SET prompt_tokens = ?, completion_tokens = ? WHERE task_id = ? AND lease = ?', answer.promptTokens, answer.completionTokens, row.id, r.lease);
+    }, count);
     const value = readAnswer(answer.text, spec);
     const isText = spec.output === 'text';
     const extra = isText && value.open_questions?.length ? `\n\n### Open questions\n\n${value.open_questions.map((q: string) => `- ${q}`).join('\n')}` : '';
@@ -750,6 +763,24 @@ export class Engine {
       produced: { content: isText ? value.text.trim() + extra : JSON.stringify(value, null, 2), mediaType: isText ? 'text/markdown' : 'application/json' },
       model: answer.model, tokens: { prompt: answer.promptTokens, completion: answer.completionTokens },
     };
+  }
+
+  /** One model call. Its tokens count against the mission even when the answer is cut off, stopped or rejected. */
+  private async call(missionId: string, request: GenerateRequest, signal: AbortSignal, onProgress: (chars: number) => void, count?: (u: TokenUse) => void): Promise<GenerateResult> {
+    this.store.addUsage(missionId, { modelCalls: 1 });
+    const book = (u: TokenUse) => { this.store.addUsage(missionId, { promptTokens: u.promptTokens, completionTokens: u.completionTokens }); count?.(u); };
+    let chars = 0;
+    try {
+      const answer = await this.provider().generate(request, signal, (n) => { chars = n; onProgress(n); });
+      book(answer);
+      return answer;
+    } catch (error) {
+      const used = error instanceof HiveError ? error.usage : undefined;
+      // Without a report from the server, what had arrived is estimated.
+      if (used) book(used);
+      else if (chars) book({ promptTokens: estimateTokens(request.system + request.prompt), completionTokens: Math.ceil(chars / 4) });
+      throw error;
+    }
   }
 
   private input(missionId: string, name: string): string {
@@ -820,8 +851,8 @@ export class Engine {
   }
 
   private record(row: Record<string, any>, c: CheckRecord): void {
-    this.db.run('INSERT INTO verifications (mission_id, task_id, attempt, name, method, verdict, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', row.mission_id, row.id, row.attempt, c.check, c.method, c.verdict, redact(c.detail).slice(0, 2000), Date.now());
-    if (c.method !== 'structure' || c.verdict !== 'pass') this.db.event('verification.recorded', { mission: row.mission_id, task: row.id, agent: row.agent_id }, { check: c.check, method: c.method, verdict: c.verdict, detail: redact(c.detail).slice(0, 300) });
+    this.db.run('INSERT INTO verifications (mission_id, task_id, attempt, name, method, verdict, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', row.mission_id, row.id, row.attempt, c.check, c.method, c.verdict, redact(c.detail.slice(0, 4000)).slice(0, 2000), Date.now());
+    if (c.method !== 'structure' || c.verdict !== 'pass') this.db.event('verification.recorded', { mission: row.mission_id, task: row.id, agent: row.agent_id }, { check: c.check, method: c.method, verdict: c.verdict, detail: redact(c.detail.slice(0, 4000)).slice(0, 300) });
   }
 
   private retryOrFail(row: Record<string, any>, failure: HiveError, delay?: number): void {
@@ -950,7 +981,7 @@ export class Engine {
     for (const { task } of this.db.all<{ task: string }>('SELECT id AS task FROM tasks WHERE mission_id = ?', id)) { clearTimeout(this.timers.get(task)); this.timers.delete(task); }
     const waiting = this.waiters.get(id);
     this.waiters.delete(id);
-    if (waiting) { const m = this.store.mission(id); for (const resolve of waiting) resolve(m); }
+    if (waiting) { const m = this.store.mission(id); for (const w of waiting) w.resolve(m); }
   }
 
   // ── Model-drafted plans ────────────────────────────────────────────────
@@ -970,12 +1001,15 @@ export class Engine {
       const request: PlanRequest = { objective: mission.objective, constraints: mission.constraints, acceptance: mission.acceptance, inputs, strategy: mission.strategy, mode: mission.mode, template: mission.template, seed: mission.seed, gateFinal: JSON.parse(this.store.missionRow(id).options).gateFinal === true, workspace: mission.workspace };
       let plan: Plan | null = null;
       let feedback: string | null = null;
+      let limit: string | null = null;
+      // The settings may have changed since the mission was created.
+      if (isRemote(this.settings) && !JSON.parse(this.store.missionRow(id).options).remoteDraft) throw new HiveError('forbidden', REMOTE_DRAFT);
       for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+        limit = overBudget(this.store.mission(id), 'model');
+        if (limit) break;
         const spec = { role: 'planner' as const, title: 'Draft the plan', description: 'Break the objective into 2 to 5 tasks. Give each a short id. Researchers collect facts, analysts examine and compare, developers work out solutions. Checking and writing the final answer are added for you: do not include them.', output: 'plan' as const };
         const { system, prompt } = buildPrompt(mission, spec, inputs.map((i) => ({ name: i.name, content: i.text.slice(0, 1500) })), feedback, null);
-        this.store.addUsage(id, { modelCalls: 1 });
-        const answer = await this.provider().generate({ model: this.settings.roleModels.planner || mission.model!, system, prompt, schema: toJsonSchema(OUTPUT_SCHEMAS.plan), schemaName: 'plan', maxTokens: this.settings.outputTokens, contextTokens: this.settings.contextTokens, temperature: attempt ? 0.5 : 0.2, seed: mission.seed % 2 ** 31, keepAlive: effectiveLimits(this.settings).keepAlive }, controller.signal, () => undefined);
-        this.store.addUsage(id, { promptTokens: answer.promptTokens, completionTokens: answer.completionTokens });
+        const answer = await this.call(id, { model: this.settings.roleModels.planner || mission.model!, system, prompt, schema: toJsonSchema(OUTPUT_SCHEMAS.plan), schemaName: 'plan', maxTokens: this.settings.outputTokens, contextTokens: this.settings.contextTokens, temperature: attempt ? 0.5 : 0.2, seed: mission.seed % 2 ** 31, keepAlive: effectiveLimits(this.settings).keepAlive }, controller.signal, () => undefined);
         try {
           const drafted = buildPlan(request, readAnswer(answer.text, { output: 'plan' }) as ModelPlan);
           validatePlan(drafted.tasks, mission.budget.maxTasks, new Set(inputs.map((i) => i.name)));
@@ -985,7 +1019,7 @@ export class Engine {
           this.db.event('plan.rejected', { mission: id, agent: agentId }, { reason: feedback });
         }
       }
-      plan ??= { ...buildPlan(request), note: 'The model did not produce a usable plan, so this is the standard one: facts, requirements, solution.' };
+      plan ??= { ...buildPlan(request), note: `${limit ?? 'The model did not produce a usable plan.'} This is the standard plan: facts, requirements, solution.` };
       if (this.store.missionRow(id).state === 'planning') this.attachPlan(id, plan, request);
     } catch (error) {
       const failure = controller.signal.aborted ? abortReason(controller.signal) : asHiveError(error);
@@ -999,7 +1033,9 @@ export class Engine {
     } finally {
       clearTimeout(timer);
       this.planning.delete(id);
-      if (chosen) chosen.resident.busy = false;
+      // Looked up again: a new name or role replaces the objects of all residents.
+      const planner = agentId ? this.residents.get(agentId) : null;
+      if (planner) planner.busy = false;
       this.db.event('plan.ended', { mission: id, agent: agentId });
       if (!this.running.size && !this.planning.size) this.quiet();
       this.pump();
@@ -1052,6 +1088,8 @@ export class Engine {
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
+const REMOTE_DRAFT = 'To draft this plan, HIVE has to send your objective and the beginning of each document to a model server that is not on this computer. Allow it for this mission, or choose another way to work.';
+
 /** The part of a task that the journal keeps, so that a replay can draw the plan. */
 const brief = (t: Task) => ({ id: t.id, missionId: t.missionId, key: t.key, title: t.title, role: t.role, dependsOn: t.dependsOn, executor: t.executor, priority: t.priority, state: t.state, attempt: t.attempt, agentId: t.agentId, replacedBy: t.replacedBy, ...(t.verifies ? { verifies: t.verifies } : {}), ...(t.gate ? { gate: true } : {}) });
 
@@ -1090,7 +1128,12 @@ function readable(content: string): string {
 
 function readAnswer(text: string, spec: Pick<TaskSpec, 'output'> & { checks?: CheckSpec[] }): any {
   let value: unknown;
-  try { value = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { throw new HiveError('invalid_output', 'The answer was not valid JSON.'); }
+  if (text.length > MAX_ARTIFACT) throw new HiveError('invalid_output', 'The answer was far too long.');
+  // No pattern that can backtrack: the text comes from a model, and this runs on the main thread.
+  let body = text.trim();
+  if (body.startsWith('```')) body = body.slice(body.startsWith('```json') ? 7 : 3);
+  if (body.endsWith('```')) body = body.slice(0, -3);
+  try { value = JSON.parse(body); } catch { throw new HiveError('invalid_output', 'The answer was not valid JSON.'); }
   return validate(OUTPUT_SCHEMAS[spec.output], value, 'invalid_output', 'answer');
 }
 

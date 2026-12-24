@@ -12,7 +12,7 @@ export async function request(url: string, init: RequestInit & { signal: AbortSi
     throw new HiveError('provider_unavailable', `No answer from the model server at ${new URL(url).host}. Is it running?`);
   }
   if (response.ok) return response;
-  const body = redact((await response.text().catch(() => '')).slice(0, 300));
+  const body = redact((await response.text().catch(() => '')).slice(0, 5000)).slice(0, 300);
   if (response.status === 404) throw new HiveError('model_missing', `The model server does not have this model. ${body}`.trim());
   if (response.status === 401 || response.status === 403) throw new HiveError('forbidden', 'The model server refused the key.');
   if (response.status >= 500 || response.status === 429) throw new HiveError('provider_error', `The model server answered ${response.status}. ${body}`.trim());

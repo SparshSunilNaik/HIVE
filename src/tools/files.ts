@@ -4,7 +4,7 @@ import { join, relative, sep } from 'node:path';
 import { HiveError } from '../server/errors.ts';
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'vendor', 'coverage', '__pycache__', 'venv', 'Pods', 'DerivedData']);
-const SECRET_NAME = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|credentials.*|secrets?(\..*)?|.*\.tfstate.*)$/i;
+const SECRET_NAME = /^(\.env.*|.*\.(pem|key|p12|pfx|keystore|jks|kdbx)|id_(rsa|dsa|ecdsa|ed25519).*|access-key|credentials.*|secrets?(\..*)?|.*\.tfstate.*)$/i;
 const MAX_FILES = 20_000;
 const MAX_FILE_BYTES = 1_000_000;
 
@@ -12,16 +12,17 @@ const MAX_FILE_BYTES = 1_000_000;
 export function checkWorkspace(path: string, dataDir: string): string {
   if (!path.startsWith('/')) throw new HiveError('invalid_input', 'Enter the full path of the folder, starting with "/".');
   let real: string;
-  try { real = realpathSync(path); } catch { throw new HiveError('invalid_input', 'This folder does not exist.'); }
+  // The native call also returns the true upper and lower case, which matters on macOS.
+  try { real = realpathSync.native(path); } catch { throw new HiveError('invalid_input', 'This folder does not exist.'); }
   if (!statSync(real).isDirectory()) throw new HiveError('invalid_input', 'This is a file, not a folder.');
-  const home = realpathSync(homedir());
+  const home = realpathSync.native(homedir());
   const inside = (parent: string) => real === parent || real.startsWith(parent + sep);
   if (home === real || home.startsWith(real === '/' ? '/' : real + sep)) throw new HiveError('forbidden', 'Choose one project folder, not your whole home folder or disk.');
   if (relative(home, real).split(sep).some((part) => part.startsWith('.') && part !== '..') || inside(join(home, 'Library'))) {
     throw new HiveError('forbidden', 'Hidden folders and Library hold private settings. HIVE does not read them.');
   }
   let data = dataDir;
-  try { data = realpathSync(dataDir); } catch { /* not created yet */ }
+  try { data = realpathSync.native(dataDir); } catch { /* not created yet */ }
   if (inside(data)) throw new HiveError('forbidden', "This folder holds HIVE's own data.");
   return real;
 }
@@ -37,6 +38,8 @@ export function listFiles(root: string): { files: FileEntry[]; skipped: number; 
     const dir = stack.pop()!;
     let entries;
     try { entries = readdirSync(join(root, dir), { withFileTypes: true }); } catch { skipped++; continue; }
+    // The data of a HIVE, such as its key and all missions, wherever it lies.
+    if (entries.some((e) => e.name === 'access-key') && entries.some((e) => e.name === 'hive.db')) { skipped++; continue; }
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) { skipped++; continue; }
