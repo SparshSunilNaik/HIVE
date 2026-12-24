@@ -4,8 +4,7 @@ import { HARNESSES } from '../src/harness/registry.ts';
 /** Facts about each coding tool, kept next to the documents. See docs/integrations.md. */
 export interface Tested { version: string; described: [number, number] }
 export interface SiteData {
-  /** The name of the license once the owner has chosen one. Until then the page says nothing about it. */
-  license: string | null;
+  version: string;
   repository: string;
   tested: Record<HarnessId, Tested>;
   results: { computer: string; suites: Record<string, { model: string | null; repeats: number; results: { id: string; label: string; note: string; wallMs: number; correct: number; jobs: number; tokens: number; workers: number; agents: number; toolRuns?: number }[] }> };
@@ -40,6 +39,8 @@ function bars(rows: { label: string; note: string; value: number; text: string; 
 }
 
 export function page(d: SiteData): string {
+  const release = `${d.repository}/releases/tag/v${d.version}`;
+  const files = `${d.repository}/releases/download/v${d.version}`;
   const s = d.results.suites;
   const primes = s.primes!.results; const reading = s.reading?.results; const packing = s.packing!.results;
   const by = (list: typeof primes, id: string) => list.find((r) => r.id === id)!;
@@ -140,11 +141,11 @@ export function page(d: SiteData): string {
     <ol class="setup"><li><p>Install <a href="https://nodejs.org">Node.js</a> 22.18 or newer. Then run:</p><pre tabindex="0"><code>git clone ${d.repository}.git
 cd HIVE
 npm install
-npm start</code></pre><button type="button" id="copy" hidden>Copy the commands</button></li><li><p>Your browser opens the village. Press "Watch the demo".</p></li><li><p>For missions with a language model, start <a href="https://ollama.com">Ollama</a> with a model that you have, or name another server in Settings.</p></li></ol></div>
-    <div class="promises"><h3>What it will not do</h3><ul><li>Start anything that you have not approved</li><li>Change a file in your project</li><li>Send text to another computer without asking</li><li>Spend money behind your back</li></ul><p>It is young software. Models make mistakes, and local tests on one Mac are not the whole world. Read <a href="${d.repository}/blob/main/docs/limitations.md">what it cannot do yet</a>.</p></div></div></div>
+npm start</code></pre><button type="button" id="copy" hidden>Copy the commands</button><p class="or">Without Git: <a href="${files}/hive-${d.version}.tar.gz">download HIVE ${d.version}</a> and compare it with its <a href="${files}/SHA256SUMS">checksum</a>. <a href="${release}">What is new</a></p></li><li><p>Your browser opens the village. Press "Watch the demo".</p></li><li><p>For missions with a language model, start <a href="https://ollama.com">Ollama</a> with a model that you have, or name another server in Settings.</p></li></ol></div>
+    <div class="promises"><h3>What it will not do</h3><ul><li>Start anything that you have not approved</li><li>Change a file in your project</li><li>Send text to another computer without asking</li><li>Spend money behind your back</li></ul><h3>Please know</h3><ul><li>HIVE is young and was tested on one Mac. Linux and Windows were not tested</li><li>No outside specialist has checked its security, so do not use it for critical work</li><li>Coding tools need macOS, and were not tested with paid accounts</li><li>Models make mistakes, small ones more often</li></ul><p><a href="${d.repository}/blob/main/docs/limitations.md">Everything it cannot do yet</a></p></div></div></div>
 </section>
 </main>
-<footer class="evening"><div class="wrap"><p><b>HIVE</b> Little minds. Big ideas.</p><p><a href="${d.repository}">GitHub</a> <a href="${d.repository}/tree/main/docs">Documents</a> <a href="${d.repository}/blob/main/SECURITY.md">Security</a></p><p>${d.license ? `Released under the ${esc(d.license)} license. ` : ''}No cookies and no statistics on this page. Fonts: <a href="jersey-license.txt">Jersey 15</a> and <a href="atkinson-license.txt">Atkinson Hyperlegible Next</a>, SIL Open Font License.</p></div></footer>
+<footer class="evening"><div class="wrap"><p><b>HIVE</b> Little minds. Big ideas.</p><p><a href="${d.repository}">GitHub</a> <a href="${d.repository}/tree/main/docs">Documents</a> <a href="${d.repository}/blob/main/SECURITY.md">Security</a></p><p>HIVE ${d.version} is free and open source under the <a href="license.txt">Apache License 2.0</a>. Copyright 2026 Sparsh Sunil Naik. No cookies and no statistics on this page. Fonts: <a href="jersey-license.txt">Jersey 15</a> and <a href="atkinson-license.txt">Atkinson Hyperlegible Next</a>, SIL Open Font License. Made with <a href="preact-license.txt">Preact</a>, MIT License.</p></div></footer>
 <script type="module" src="site.js"></script>
 </body>
 </html>

@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test';
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
 import { buildSite, serveSite } from '../../scripts/build-site.ts';
+import { VERSION } from '../../src/shared/contracts.ts';
 import { ENGINE, SHIFT, launch } from './browsers.ts';
 import { until } from './helpers.ts';
 
@@ -124,4 +125,16 @@ test(`a shared link shows a picture and a description (${ENGINE})`, async () => 
   assert.ok(meta['og:image'].startsWith(home));
   const size = await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); return [i.naturalWidth, i.naturalHeight].map(String); }, new URL(meta['og:image'].slice(home.length), ADDRESS).href);
   assert.deepEqual(size, [meta['og:image:width'], meta['og:image:height']]);
+});
+
+test(`the page names version, license and download, and brings the license texts (${ENGINE})`, async () => {
+  const { page } = await open();
+  await page.locator('footer').getByText(`HIVE ${VERSION} is free and open source under the`).waitFor();
+  const links = await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => a.href));
+  const files = `https://github.com/SparshSunilNaik/HIVE/releases/download/v${VERSION}`;
+  for (const l of [`${files}/hive-${VERSION}.tar.gz`, `${files}/SHA256SUMS`]) assert.ok(links.includes(l), l);
+  for (const [file, words] of [['license.txt', 'Apache License'], ['preact-license.txt', 'MIT License'], ['jersey-license.txt', 'SIL OPEN FONT LICENSE'], ['atkinson-license.txt', 'SIL OPEN FONT LICENSE']] as const) {
+    assert.ok(links.includes(new URL(file, ADDRESS).href), file);
+    assert.ok((await (await page.request.get(new URL(file, ADDRESS).href)).text()).includes(words), file);
+  }
 });

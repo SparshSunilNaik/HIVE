@@ -11,7 +11,8 @@ import { CELL_H, CELL_W, FEET, drawPerson, lookOf, type Frame } from '../web/col
 import { CHARMS, bench, bush, computerDesk, lampPost, lanternTree } from '../web/colony/props.ts';
 import { Px } from '../web/colony/px.ts';
 import { CAMPUS, TILE, buildWorld } from '../web/colony/world.ts';
-import { license, repository, tested } from '../site/data.ts';
+import { VERSION } from '../src/shared/contracts.ts';
+import { repository, tested } from '../site/data.ts';
 import { page } from '../site/page.ts';
 import { toPng } from './png.ts';
 
@@ -70,12 +71,13 @@ export async function buildSite(): Promise<void> {
   png('garden', garden);
 
   const fonts = join(root, 'node_modules');
-  for (const [from, to] of [['@fontsource/jersey-15/files/jersey-15-latin-400-normal.woff2', 'jersey.woff2'], ['@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'atkinson.woff2'], ['@fontsource/jersey-15/LICENSE', 'jersey-license.txt'], ['@fontsource-variable/atkinson-hyperlegible-next/LICENSE', 'atkinson-license.txt']] as const) copyFileSync(join(fonts, from), join(out, to));
+  for (const [from, to] of [['@fontsource/jersey-15/files/jersey-15-latin-400-normal.woff2', 'jersey.woff2'], ['@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'atkinson.woff2'], ['@fontsource/jersey-15/LICENSE', 'jersey-license.txt'], ['@fontsource-variable/atkinson-hyperlegible-next/LICENSE', 'atkinson-license.txt'], ['preact/LICENSE', 'preact-license.txt']] as const) copyFileSync(join(fonts, from), join(out, to));
   copyFileSync(join(root, 'web/icon.svg'), join(out, 'icon.svg'));
+  copyFileSync(join(root, 'LICENSE'), join(out, 'license.txt'));
   // The same pictures as in the documents. Take them again with scripts/screenshots.ts.
   for (const [from, to] of [['06c-review', 'shot-review'], ['04-agent-inspector', 'shot-agent'], ['08-result', 'shot-result'], ['social', 'social']] as const) if (existsSync(join(root, `docs/images/${from}.jpg`))) copyFileSync(join(root, `docs/images/${from}.jpg`), join(out, `${to}.jpg`));
   writeFileSync(join(out, '.nojekyll'), '');
-  writeFileSync(join(out, 'index.html'), page({ license, repository, tested, festival, results: JSON.parse(readFileSync(join(site, 'results.json'), 'utf8')) }));
+  writeFileSync(join(out, 'index.html'), page({ version: VERSION, repository, tested, festival, results: JSON.parse(readFileSync(join(site, 'results.json'), 'utf8')) }));
   await build({ entryPoints: { site: join(site, 'main.tsx') }, outdir: out, bundle: true, format: 'esm', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', minify: true, legalComments: 'none', logLevel: 'warning' });
   await build({ entryPoints: { site: join(site, 'site.css') }, outdir: out, bundle: true, minify: true, external: ['*.woff2', '*.png'], logLevel: 'warning' });
 }

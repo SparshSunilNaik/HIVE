@@ -107,6 +107,7 @@ table { border-collapse: collapse; width: 100%; min-width: 760px; background: va
 .get { display: grid; grid-template-columns: 1.4fr 1fr; gap: 50px 90px; margin-top: 10px; }
 .get > *, .setup > li { min-width: 0; }
 .setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; margin-top: 30px; list-style: decimal; padding-left: 26px; } .setup pre { margin: 12px 0 14px; padding: 18px 20px; background: #1c1535; font: 16px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; }
+#get .or { margin-top: 16px; }
 .promises { align-self: start; margin-top: 18px; display: grid; gap: 16px; } .promises ul { list-style: square; padding-left: 22px; display: grid; gap: 7px; }
 footer.evening { background: #1f1a26; padding-top: 44px; padding-bottom: 50px; } footer .wrap { display: grid; gap: 10px; } footer b { font: 400 26px Jersey, sans-serif; margin-right: 8px; } footer p:nth-child(2) a { margin-right: 18px; }
 
