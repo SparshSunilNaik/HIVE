@@ -129,7 +129,8 @@ export class Engine {
     const before = rows.filter((r) => r.active).length;
     this.db.tx(() => {
       for (const role of ROLE_IDS) {
-        const have = byRole.get(role)!;
+        // Specialists stay when the colony shrinks. The owner made them on purpose.
+        const have = byRole.get(role)!.sort((a, b) => Number(!!(b.active && b.custom_role)) - Number(!!(a.active && a.custom_role)) || a.idx - b.idx);
         have.forEach((row, i) => {
           const active = i < wanted[role] ? 1 : 0;
           if (!active && this.residents.get(row.id)?.busy) throw new HiveError('invalid_state', 'Some agents that would leave are working. Try again when the mission has finished.');
@@ -774,13 +775,15 @@ export class Engine {
 
   private async ask(mission: Mission, row: Record<string, any>, spec: TaskSpec, r: Running): Promise<Outcome1> {
     const agent = this.residents.get(r.agentId)?.agent;
-    const custom = agent?.customRole ? this.customRoles.get(agent.customRole) ?? null : null;
+    const own = agent?.customRole ? this.customRoles.get(agent.customRole) : undefined;
+    // Someone who stands in for another role leaves the instructions of their own role at home.
+    const custom = own?.base === spec.role ? own : null;
     const parts: ContextPart[] = (spec.inputs ?? []).map((name, i) => {
       const text = this.input(mission.id, name);
       return { name, content: i === 0 && spec.range ? text.slice(...spec.range) : text };
     });
     for (const d of this.results(row.id)) parts.push({ name: d.title, content: readable(d.content) });
-    const { system, prompt, truncated } = buildPrompt(mission, spec, parts, row.feedback ?? row.error, custom);
+    const { system, prompt, truncated } = buildPrompt(mission, spec, parts, [...new Set([row.feedback, row.error])].filter(Boolean).join('\nLater: ') || null, custom);
     if (truncated.length) this.db.event('task.context_cut', { mission: mission.id, task: row.id, agent: r.agentId }, { parts: truncated });
     const model = custom?.model || this.settings.roleModels[spec.role] || mission.model || await this.pickModel();
     if (Math.ceil((system.length + prompt.length) / 4) + this.settings.outputTokens > this.settings.contextTokens) throw new HiveError('context_exceeded', 'The material does not fit into the context of the model. Raise the context size or use fewer inputs.');

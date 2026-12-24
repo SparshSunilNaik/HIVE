@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { CreateMission } from '../../src/shared/contracts.ts';
 import type { Engine } from '../../src/server/engine.ts';
+import { calculate } from '../../src/tools/calc.ts';
+import { TOOLS } from '../../src/tools/registry.ts';
 import { Governor } from '../../src/server/governor.ts';
 import { plannedWork, type PlanRequest } from '../../src/server/plans.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/contracts.ts';
@@ -155,4 +157,56 @@ test('a gap between two measurements does not count as load', () => {
   assert.match(g.hold({ ...DEFAULT_SETTINGS, maxLoadPercent: 50 }, 10_000)!, /processor/);
   g.sample(50, Date.now() + 60_000);
   assert.equal(g.hold({ ...DEFAULT_SETTINGS, maxLoadPercent: 50 }, Date.now() + 60_000), null);
+});
+
+test('arithmetic is exact, and a rounded result says so', () => {
+  const cases: [string, string, boolean][] = [
+    ['0.1 + 0.2', '0.3', true], ['2^64 + 1', '18446744073709551617', true], ['9007199254740993 + 0', '9007199254740993', true], ['99999999999 * 99999999999', '9999999999800000000001', true],
+    ['1 / 3', '0.333333333333333', false], ['-2 / 3', '-0.666666666666667', false], ['1/3 + 1/3 + 1/3', '1', true], ['7.5 % 2', '1.5', true], ['-7 % 3', '-1', true], ['7 % -3', '1', true], ['2^-2', '0.25', true], ['-2^2', '-4', true], ['(1/8)^3', '0.001953125', true], ['0/5', '0', true], ['1^999999999', '1', true],
+  ];
+  for (const [question, text, exact] of cases) assert.deepEqual(calculate(question), { text, exact }, question);
+  const from = performance.now();
+  for (const refused of ['9^9^9', '2^0.5', '1/0', '0^-1', '5 % 0', '1..2', '0.5^999999999']) assert.throws(() => calculate(refused), /too large|whole exponents|divides by zero|cannot|can read/, refused);
+  assert.ok(performance.now() - from < 200);
+});
+
+test('a balanced ledger passes the second calculation', () => {
+  const rows: string[] = [];
+  let k = 7;
+  const next = () => (k = (k * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 2000; i++) { const v = (next() * 1e6).toFixed(2); rows.push(v, `-${v}`); }
+  rows.sort(() => next() - 0.5);
+  const context = (results: unknown[]) => ({ inputs: { 't.csv': `amount\n${rows.join('\n')}` }, results: results.map((data) => ({ key: '', title: '', content: J(data) })), workspace: null });
+  const parts = Array.from({ length: 10 }, (_, i) => TOOLS.csv_profile!.run({ input: 't.csv', from: i * 400, to: (i + 1) * 400 }, context([])).data);
+  const merged = TOOLS.csv_merge!.run({}, context(parts)).data as { columns: { sum: number }[] };
+  assert.equal(TOOLS.csv_recompute!.run({ input: 't.csv' }, context([merged])).verdict, 'pass');
+  merged.columns[0]!.sum += 5;
+  assert.equal(TOOLS.csv_recompute!.run({ input: 't.csv' }, context([merged])).verdict, 'fail');
+});
+
+test('a stand-in works with the instructions of the task, not with their own', async (t) => {
+  const { engine, provider } = setup(t, { reply: () => LONG });
+  const developers = engine.store.agents().filter((a) => a.role === 'developer').length;
+  engine.addRole({ name: 'Pirate', base: 'developer', instructions: 'Talk like a pirate.', model: 'other-model' }, developers - 1);
+  // Two agents at most, so a developer also has to take the verifier's task.
+  const m = launch(engine, [...['a', 'b', 'c'].map((k) => modelTask(k, [], { role: 'developer' })), modelTask('v', ['a', 'b', 'c'], { role: 'verifier' }), fileTask(['v'])], { maxAgents: 2 });
+  await engine.finished(m.id);
+  assert.ok(provider.calls.some((c) => c.system.includes('pirate') && c.model === 'other-model'));
+  for (const c of provider.calls.filter((x) => x.system.startsWith('You are the verifier'))) assert.ok(!c.system.includes('pirate') && c.model !== 'other-model');
+});
+
+test('a corrected task hears the newest complaint as well', async (t) => {
+  let checks = 0;
+  const { engine, provider } = setup(t, { reply: (r, n) => (r.schemaName === 'critique' ? J({ verdict: checks++ ? 'pass' : 'fail', issues: ['The first complaint'] }) : J({ text: n === 3 ? 'short' : 'A result that is long enough.' })) });
+  const m = launch(engine, [modelTask('do', [], { checks: [{ kind: 'min_chars', value: 20 }] }), modelTask('check', ['do'], { role: 'verifier', output: 'critique', verifies: 'do' }), fileTask(['do', 'check'])]);
+  assert.equal((await engine.finished(m.id)).state, 'completed');
+  assert.ok(provider.calls.some((c) => /The first complaint[\s\S]*Later: 5 characters, at least 20 needed/.test(c.prompt)));
+});
+
+test('specialists stay when the colony shrinks', (t) => {
+  const { engine } = setup(t);
+  engine.addRole({ name: 'Editor', base: 'researcher', instructions: 'Prefer short words.', model: null }, 3);
+  engine.saveSettings({ ...engine.settings, colonySize: 30 });
+  assert.equal(engine.store.agents().length, 30);
+  assert.equal(engine.store.agents().filter((a) => a.customRole).length, 3);
 });

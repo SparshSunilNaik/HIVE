@@ -24,7 +24,7 @@ export function AgentsView({ selected }: { selected: string | null }) {
         <Rows items={list} height={68} label="Agents" empty={<p class="hint pad-text">No agent matches. Try another role or name.</p>} render={(a) => <Row a={a} on={a.id === selected} />} /></section>
       <section class="roster-side">
         <h2>Size of the colony</h2>
-        <NumberField label="Standard agents" hint={`${custom ? `${plural(custom, 'custom agent')} come on top. ` : ''}Up to ${LIMITS.agents.toLocaleString('en-US')}.`} min={10} max={LIMITS.agents} value={size} onCommit={(n) => void saveSettings({ colonySize: n }, `The colony now has ${n} standard agents.`)} />
+        <NumberField label="Agents" hint={`${custom ? `${plural(custom, 'agent')} of them ${custom === 1 ? 'has' : 'have'} a custom role. ` : ''}Up to ${LIMITS.agents.toLocaleString('en-US')}.`} min={10} max={LIMITS.agents} value={size} onCommit={(n) => void saveSettings({ colonySize: n }, `The colony now has ${n} agents.`)} />
         <div class="segments" role="group" aria-label="Common sizes">{[12, 48, 200, 1000].map((n) => <button type="button" key={n} aria-pressed={size === n} onClick={() => saveSettings({ colonySize: n })}>{n}</button>)}</div>
         <h2>Roles</h2>
         <ul class="roles">{ROLE_IDS.map((r) => <li key={r}><button type="button" aria-pressed={filter.role === r} onClick={() => setFilter({ ...filter, role: filter.role === r ? '' : r })}><b>{ROLES[r].plural}</b><small>{ROLES[r].summary}</small><span>{all.filter((a) => a.role === r).length}</span></button></li>)}</ul>
@@ -33,7 +33,7 @@ export function AgentsView({ selected }: { selected: string | null }) {
     </div>
     {selected && <div class="over"><AgentPanel key={selected} id={selected} onClose={() => { location.hash = '#/agents'; }} /></div>}
     {making && <RoleDialog onClose={() => setMaking(false)} />}
-    {remove && <Dialog title="Remove this role?" onClose={() => setRemove(null)} actions={<><Button onClick={() => setRemove(null)}>Keep it</Button><Button kind="danger" icon="trash" onClick={async () => { await attempt(() => api('DELETE', `/roles/${remove}`), 'The role was removed.'); setRemove(null); }}>Remove</Button></>}><p>Its agents leave the colony. Results they produced stay.</p></Dialog>}
+    {remove && <Dialog title="Remove this role?" onClose={() => setRemove(null)} actions={<><Button onClick={() => setRemove(null)}>Keep it</Button><Button kind="danger" icon="trash" onClick={async () => { await attempt(() => api('DELETE', `/roles/${remove}`), 'The role was removed.'); setRemove(null); }}>Remove</Button></>}><p>Its agents go back to their ordinary role. Results they produced stay.</p></Dialog>}
   </>;
 }
 
@@ -50,8 +50,8 @@ function RoleDialog({ onClose }: { onClose: () => void }) {
   const [instructions, setInstructions] = useState('');
   const [agents, setAgents] = useState(3);
   const ready = name.trim().length >= 2 && instructions.trim().length >= 5;
-  return <Dialog title="New custom role" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={!ready} onClick={async () => { if (await attempt(() => post('/roles', { name: name.trim(), base, instructions: instructions.trim(), agents }), `${plural(agents, 'new agent')} joined the colony.`)) onClose(); }}>Create role</Button></>}>
-    <p class="hint">A custom role gives its agents extra instructions. It keeps the permissions of the role it is based on and can never gain more.</p>
+  return <Dialog title="New custom role" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button kind="main" disabled={!ready} onClick={async () => { if (await attempt(() => post('/roles', { name: name.trim(), base, instructions: instructions.trim(), agents }), `${plural(agents, 'agent')} took on the new role.`)) onClose(); }}>Create role</Button></>}>
+    <p class="hint">A custom role gives some of the agents you have extra instructions. It keeps the permissions of the role it is based on and can never gain more.</p>
     <Field label="Name"><input type="text" maxLength={40} value={name} placeholder="Plain language editor" onInput={(e) => setName(e.currentTarget.value)} /></Field>
     <Field label="Based on"><select value={base} onChange={(e) => setBase(e.currentTarget.value as RoleId)}>{ROLE_IDS.filter((r) => ROLES[r].model !== 'never').map((r) => <option key={r} value={r}>{ROLES[r].label}</option>)}</select></Field>
     <Field label="Instructions"><textarea rows={4} maxLength={1500} value={instructions} placeholder="Prefer short sentences and everyday words." onInput={(e) => setInstructions(e.currentTarget.value)} /></Field>
