@@ -24,7 +24,7 @@ interface Actor {
 interface Trip { from: DepartmentId; to: DepartmentId; toAgent: string | null; carried: boolean }
 
 export interface Pick { kind: 'agent' | 'department'; id: string }
-export interface StageOptions { onPick: (p: Pick | null) => void; onHover?: (p: Pick | null) => void; onZoom?: (scale: number) => void }
+export interface StageOptions { onPick: (p: Pick | null) => void; onHover?: (p: Pick | null) => void; onZoom?: (scale: number) => void; /** Part of a longer page: the wheel scrolls that page, and zooms only together with a key. */ inPage?: boolean }
 
 /**
  * Draws the colony. It only listens: it receives recorded events and shows them, and nothing here can delay or
@@ -730,6 +730,7 @@ export class Stage {
     on('pointerleave', () => { if (this.hover) { this.hover = null; this.wake(); } });
     let wheel = 0;
     on('wheel', (e) => {
+      if (this.options.inPage && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { this.pan(e.deltaX, 0); return; }
       wheel += e.ctrlKey ? e.deltaY * 6 : e.deltaY;
