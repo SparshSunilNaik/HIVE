@@ -141,8 +141,10 @@ export const TOOLS: Record<string, Tool> = {
         const numbers = values.map(toNumber).filter((n): n is number => n !== null).sort((a, b) => a - b);
         const mine = claimed[c];
         const sum = numbers.reduce((a, b) => a + b, 0);
+        // Rounding grows with the size of the numbers, not with their sum: a balanced ledger adds up to zero.
+        const size = numbers.reduce((a, b) => a + Math.abs(b), 0);
         const same = mine && mine.name === column && mine.rows === rows.length && mine.missing === values.filter((v) => !v).length && mine.numeric === numbers.length
-          && Math.abs(mine.sum - sum) <= 1e-9 * Math.max(1, Math.abs(sum)) && mine.min === (numbers[0] ?? null) && mine.max === (numbers.at(-1) ?? null);
+          && Math.abs(mine.sum - sum) <= 1e-9 * Math.max(1, size) && mine.min === (numbers[0] ?? null) && mine.max === (numbers.at(-1) ?? null);
         if (!same) wrong.push(column);
       });
       return {
@@ -264,7 +266,7 @@ export const TOOLS: Record<string, Tool> = {
   calculate: {
     summary: 'Works out an arithmetic expression.', scopes: ['compute'],
     args: { type: 'object', required: ['expression'], properties: { expression: { type: 'string', minLength: 1, maxLength: 400 } } },
-    run({ expression }) { const value = calculate(expression); return { markdown: `${expression.trim()} = **${String(value)}**\n`, verdict: 'pass', detail: 'Computed exactly by code.' }; },
+    run({ expression }) { const { text, exact } = calculate(expression); return { markdown: `${expression.trim()} ${exact ? '=' : '≈'} **${text}**\n`, verdict: 'pass', detail: exact ? 'Computed exactly by code, with whole numbers and fractions.' : 'Computed by code with fractions. Only the last of the 15 decimal places is rounded.' }; },
   },
 
   count_primes: {

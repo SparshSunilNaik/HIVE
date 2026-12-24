@@ -13,8 +13,8 @@ import { TOOLS } from '../../src/tools/registry.ts';
 import { setup } from './helpers.ts';
 
 test('arithmetic is parsed, not evaluated, and plain sums use one agent and no model', async (t) => {
-  assert.equal(calculate('12 * (3 + 4) - 2^3^2 / 4'), 84 - 128);
-  assert.equal(calculate('-3 + 1,000'), 997);
+  assert.equal(calculate('12 * (3 + 4) - 2^3^2 / 4').text, '-44');
+  assert.equal(calculate('-3 + 1,000').text, '997');
   for (const bad of ['process.exit()', '1 +', '(2', '1/0', 'a*2']) assert.throws(() => calculate(bad), Error, bad);
   assert.equal(arithmeticIn('What is 17 * 23?'), '17 * 23');
   assert.equal(arithmeticIn('Plan 3 days in Rome'), null);
