@@ -2,8 +2,10 @@ node_modules/
 /data/
 web/dist/
 site/dist/
-release/
+/release/
 .env*
 *.log
 .DS_Store
 test-results/
+# Reports of Node.js contain the environment
+report.*.json
