@@ -279,9 +279,35 @@ export class Engine {
 
   // ── Missions ───────────────────────────────────────────────────────────
 
+  /** Shows what a mission would do, without storing or starting anything. The plan is null when a model has to draft it first. */
+  async preview(request: CreateMission): Promise<{ title: string; strategy: StrategyId; mode: MissionMode; note: string; tasks: TaskSpec[] | null; scopes: PermissionScope[]; harnesses: Mission['harnesses']; budget: Budget }> {
+    const p = await this.prepare(request);
+    if (!p.drafted) return { title: p.title, strategy: p.strategy, mode: p.mode, note: 'A model on this computer drafts the plan after the mission is created. Nothing else runs until the plan has been approved.', tasks: null, scopes: [], harnesses: {}, budget: p.budget };
+    validatePlan(p.drafted.tasks, p.budget.maxTasks, new Set(p.plan.inputs.map((i) => i.name)));
+    return { title: p.title, strategy: p.drafted.strategy, mode: p.drafted.mode, note: p.drafted.note, tasks: p.drafted.tasks, scopes: requiredScopes(p.drafted.tasks, this.settings), harnesses: p.harnesses, budget: p.budget };
+  }
+
   async create(request: CreateMission, from: Origin | null = null): Promise<Mission> {
     const parent = from?.parent ? this.store.mission(from.parent) : null;
     if (parent) this.mayDelegate(parent, request.objective);
+    const p = await this.prepare(request);
+    const { plan, title, budget, drafted } = p;
+    if (!drafted) {
+      const model = await this.pickModel();
+      const mission = this.insert({ title, request: plan, budget, model, state: 'planning', strategy: p.strategy, mode: p.mode, from, parent, options: { remoteDraft: request.allowRemoteDraft === true, roleTools: plan.roleTools } });
+      this.pump();
+      return mission;
+    }
+    const model = drafted.tasks.some((t) => t.executor === 'model') ? await this.pickModel() : null;
+    return this.db.tx(() => {
+      const mission = this.insert({ title, request: plan, budget, model, state: 'planned', strategy: drafted.strategy, mode: drafted.mode, from, parent, options: { harnesses: p.harnesses, ...(plan.template === 'demo-rush' ? { pressure: { after: 45, ms: 4000 } } : {}) } });
+      this.attachPlan(mission.id, drafted, plan);
+      return this.store.mission(mission.id);
+    });
+  }
+
+  /** Checks a request and works out its plan. Stores nothing. */
+  private async prepare(request: CreateMission): Promise<{ plan: PlanRequest; title: string; budget: Budget; strategy: StrategyId; mode: MissionMode; drafted: Plan | null; harnesses: Mission['harnesses'] }> {
     const template = request.template ? TEMPLATES.find((t) => t.id === request.template) : undefined;
     if (request.template && !template) throw new HiveError('invalid_input', 'This template does not exist.');
     const inputs = request.inputs ?? [];
@@ -307,10 +333,7 @@ export class Engine {
 
     if (needsModelPlan(plan)) {
       if (remoteDraft) throw new HiveError('forbidden', REMOTE_DRAFT);
-      const model = await this.pickModel();
-      const mission = this.insert({ title, request: plan, budget, model, state: 'planning', strategy, mode, from, parent, options: { remoteDraft: request.allowRemoteDraft === true, roleTools: plan.roleTools } });
-      this.pump();
-      return mission;
+      return { plan, title, budget, strategy, mode, drafted: null, harnesses: {} };
     }
     const drafted: Plan = template?.demo
       ? { strategy: template.strategy, mode: 'simulation', tasks: template.id === 'demo-rush' ? rush(plan.seed) : festival(), note: 'A scripted demonstration. No model runs. Everything you see still goes through the real scheduler.' }
@@ -322,12 +345,7 @@ export class Engine {
     if (plan.inputs.length && calls > budget.maxModelCalls && ['map_reduce', 'hierarchical'].includes(drafted.strategy)) {
       throw new HiveError('invalid_plan', `Reading all of this takes ${drafted.tasks.length} tasks and at least ${calls} model calls, but the budget allows ${budget.maxTasks} tasks and ${budget.maxModelCalls} calls. Raise the budget, or use fewer or shorter documents.`);
     }
-    const model = calls ? await this.pickModel() : null;
-    return this.db.tx(() => {
-      const mission = this.insert({ title, request: plan, budget, model, state: 'planned', strategy: drafted.strategy, mode: drafted.mode, from, parent, options: { harnesses: equipped.harnesses, ...(template?.id === 'demo-rush' ? { pressure: { after: 45, ms: 4000 } } : {}) } });
-      this.attachPlan(mission.id, drafted, plan);
-      return this.store.mission(mission.id);
-    });
+    return { plan, title, budget, strategy: drafted.strategy, mode: drafted.mode, drafted, harnesses: equipped.harnesses };
   }
 
   /** A tool inside a mission may ask HIVE for help, but not without end. */

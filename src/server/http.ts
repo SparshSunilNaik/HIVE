@@ -4,14 +4,18 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
-import { LIMITS, VERSION, isTerminalMission, type CreateMission, type PermissionScope, type Settings, type Snapshot } from '../shared/contracts.ts';
+import { HARNESS_IDS, LIMITS, VERSION, type HarnessId, isTerminalMission, type CreateMission, type PermissionScope, type Settings, type Snapshot } from '../shared/contracts.ts';
+import { guardAvailable } from '../harness/guard.ts';
+import { HARNESSES } from '../harness/registry.ts';
 import { ROLE_IDS } from '../shared/roles.ts';
+import { advise } from './advise.ts';
 import { createBackup, listBackups } from './backup.ts';
 import { eventFromRow, type Param } from './db.ts';
 import type { Engine } from './engine.ts';
 import { HiveError, asHiveError } from './errors.ts';
 import { isRemote } from './graph.ts';
 import { Lab } from './lab.ts';
+import { outsideRoutes, patchOf, readCaller, type OutsideCall } from './outside.ts';
 import { validate, type Schema } from './schema.ts';
 import { toTask } from './store.ts';
 import { TEMPLATES } from './templates.ts';
@@ -30,24 +34,32 @@ const int = (minimum: number, maximum: number): Schema => ({ type: 'integer', mi
 const bool: Schema = { type: 'boolean' };
 const obj = (properties: Record<string, Schema>, required: string[] = []): Schema => ({ type: 'object', properties, required });
 const list = (items: Schema, maxItems: number): Schema => ({ type: 'array', items, maxItems });
-const SCOPES = ['model.local', 'model.remote', 'inputs.read', 'workspace.read', 'compute'] as const;
+const SCOPES = ['model.local', 'model.remote', 'inputs.read', 'workspace.read', 'compute', 'workspace.copy', 'command.run', ...HARNESS_IDS.map((h) => `harness.${h}`)];
+const TOOL: Schema = { type: 'string', enum: HARNESS_IDS };
+/** Never starts with a dash, so it cannot turn into an option of a program. */
+const MODEL: Schema = { ...str(120), pattern: '^([A-Za-z0-9][A-Za-z0-9._:/@+-]*)?$' };
 
 const BUDGET = obj({
   maxTasks: int(1, LIMITS.tasksPerMission), maxAgents: int(1, LIMITS.agents), maxParallel: int(1, LIMITS.workers), maxModelCalls: int(0, 2000), maxTokens: int(0, 10_000_000),
-  maxDurationMs: int(1000, 86_400_000), maxRetries: int(0, 1000), maxReplans: int(0, 10), maxOutputBytes: int(1000, 50_000_000), maxMessages: int(0, 50_000),
+  maxDurationMs: int(1000, 86_400_000), maxRetries: int(0, 1000), maxReplans: int(0, 10), maxOutputBytes: int(1000, 50_000_000), maxMessages: int(0, 50_000), maxHarnessRuns: int(0, LIMITS.harnessRuns),
 });
 const CREATE = obj({
   title: str(120), objective: str(LIMITS.objectiveChars, 3), template: { ...str(40), nullable: true }, strategy: { type: 'string', enum: ['direct', 'pipeline', 'map_reduce', 'planner_executor_verifier', 'competing', 'hierarchical'] },
   mode: { type: 'string', enum: ['simulation', 'deterministic', 'live'] }, constraints: list(str(400, 1), 20), acceptance: list(str(400, 1), 20),
   inputs: list(obj({ name: { ...str(120, 1), pattern: '^[^/\\\\\\p{Cc}]+$' }, mediaType: str(80), text: str(LIMITS.inputBytes) }, ['name', 'mediaType', 'text']), LIMITS.inputs),
   workspace: { ...str(1000), nullable: true }, budget: BUDGET, seed: int(0, 2 ** 31 - 1), gateFinal: bool, allowRemoteDraft: bool,
+  crew: list(TOOL, 3), reviewer: { type: 'string', enum: [...HARNESS_IDS, 'model'], nullable: true }, testCommand: { ...str(400), nullable: true }, roleTools: obj(Object.fromEntries(ROLE_IDS.map((r) => [r, TOOL]))),
 }, ['objective']);
+const START = obj({ plan_hash: str(64, 1), permissions: list({ type: 'string', enum: SCOPES }, 20) }, ['plan_hash']);
+const ADVISE = obj({ objective: str(LIMITS.objectiveChars, 3), inputs: list(obj({ name: str(120, 1), mediaType: str(80), text: str(LIMITS.inputBytes) }, ['name', 'text']), LIMITS.inputs), workspace: { ...str(1000), nullable: true } }, ['objective']);
 const URL_TEXT: Schema = { ...str(300), pattern: '^(https?://[^\\s@?#]+)?$' };
 const SETTINGS = obj({
   provider: { type: 'string', enum: ['ollama', 'openai', 'fixture'] }, ollamaUrl: { ...URL_TEXT, minLength: 8 }, openaiUrl: URL_TEXT, allowRemote: bool, defaultModel: str(120),
   roleModels: obj(Object.fromEntries(ROLE_IDS.map((r) => [r, str(120)]))), contextTokens: int(2048, 131_072), outputTokens: int(128, 16_384), maxWorkers: int(1, LIMITS.workers), maxModelSlots: int(1, LIMITS.modelSlots),
   maxQueued: int(10, LIMITS.queued), colonySize: int(10, LIMITS.agents), lowPower: bool, pauseOnPressure: bool, maxLoadPercent: int(30, 100), budget: BUDGET,
   appearance: obj({ time: { type: 'string', enum: ['auto', 'day', 'night'] }, animation: { type: 'string', enum: ['full', 'calm', 'off'] }, bubbles: bool, nameplates: bool, sound: bool }),
+  harnesses: obj(Object.fromEntries(HARNESS_IDS.map((h) => [h, obj({ enabled: bool, source: { type: 'string', enum: ['local', 'account'] }, model: MODEL, path: str(500), slots: int(1, LIMITS.harnessSlots), timeoutMinutes: int(1, 30) }, ['enabled', 'source', 'model', 'path', 'slots', 'timeoutMinutes'])]))),
+  maxHarnessSlots: int(1, LIMITS.harnessSlots), externalStart: { type: 'string', enum: ['ask', 'safe'] }, workspaces: list(str(1000, 2), 20),
 });
 const ROLE = obj({ name: str(40, 2), base: { type: 'string', enum: ROLE_IDS }, instructions: str(1500, 5), model: { ...str(120), nullable: true }, agents: int(1, 100) }, ['name', 'base', 'instructions', 'agents']);
 
@@ -56,8 +68,11 @@ type Handler = (c: Call) => unknown;
 
 export interface HiveServer { server: Server; port: number; close(): Promise<void> }
 
+/** What the settings page tells about each coding tool. */
+const aboutTools = () => HARNESS_IDS.map((h) => { const { id, label, homepage, license, install, capabilities, confinement, limits } = HARNESSES[h]; return { id, label, homepage, license, install, capabilities, confinement, limits, guard: guardAvailable() }; });
+
 /** The local API and the web page. Listens on 127.0.0.1 only. */
-export async function serve(engine: Engine, o: { port: number; key: string; webDir: string; dataDir: string; instance: string }): Promise<HiveServer> {
+export async function serve(engine: Engine, o: { port: number; key: string; clientKey?: string; webDir: string; dataDir: string; instance: string }): Promise<HiveServer> {
   const { store, db } = engine;
   const lab = new Lab(engine);
   const id = '([a-z]+_[a-f0-9]{16})';
@@ -76,7 +91,7 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
     ['POST', /^\/api\/missions$/, async (c) => engine.create(await body<CreateMission>(c, CREATE))],
     ['GET', new RegExp(`^/api/missions/${id}$`), (c) => engine.detail(c.params[0]!)],
     ['DELETE', new RegExp(`^/api/missions/${id}$`), (c) => { engine.remove(c.params[0]!); return {}; }],
-    ['POST', new RegExp(`^/api/missions/${id}/start$`), async (c) => { const b = await body<{ planHash: string; scopes: PermissionScope[] }>(c, obj({ planHash: str(64, 1), scopes: list({ type: 'string', enum: SCOPES }, 10) }, ['planHash', 'scopes'])); return engine.start(c.params[0]!, b.planHash, b.scopes); }],
+    ['POST', new RegExp(`^/api/missions/${id}/start$`), async (c) => { const b = await body<{ planHash: string; scopes: PermissionScope[] }>(c, obj({ planHash: str(64, 1), scopes: list({ type: 'string', enum: SCOPES }, 20) }, ['planHash', 'scopes'])); return engine.start(c.params[0]!, b.planHash, b.scopes); }],
     ['POST', new RegExp(`^/api/missions/${id}/pause$`), (c) => engine.pause(c.params[0]!)],
     ['POST', new RegExp(`^/api/missions/${id}/resume$`), (c) => engine.resume(c.params[0]!)],
     ['POST', new RegExp(`^/api/missions/${id}/cancel$`), (c) => engine.cancel(c.params[0]!)],
@@ -85,9 +100,13 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
     ['GET', new RegExp(`^/api/missions/${id}/tasks/${id}$`), (c) => {
       const row = store.taskRow(c.params[1]!);
       if (row.mission_id !== c.params[0]) throw new HiveError('not_found', 'This task does not exist in this mission.');
-      return { task: toTask(row), attempts: db.all('SELECT attempt, agent_id AS agentId, state, error, started_at AS startedAt, finished_at AS finishedAt, prompt_tokens AS promptTokens, completion_tokens AS completionTokens FROM attempts WHERE task_id = ? ORDER BY attempt', row.id), verifications: store.verifications(row.mission_id).filter((v) => v.taskId === row.id), result: row.artifact_id ? store.content(row.mission_id, row.artifact_id) : null };
+      return { task: toTask(row), attempts: db.all('SELECT attempt, agent_id AS agentId, state, error, started_at AS startedAt, finished_at AS finishedAt, prompt_tokens AS promptTokens, completion_tokens AS completionTokens, info FROM attempts WHERE task_id = ? ORDER BY attempt', row.id), verifications: store.verifications(row.mission_id).filter((v) => v.taskId === row.id), result: row.artifact_id ? store.content(row.mission_id, row.artifact_id) : null };
     }],
     ['GET', new RegExp(`^/api/missions/${id}/artifacts/${id}$`), (c) => store.content(c.params[0]!, c.params[1]!)],
+    ['GET', new RegExp(`^/api/missions/${id}/patch$`), (c) => patchOf(engine, c.params[0]!)],
+    ['POST', /^\/api\/advise$/, async (c) => advise(db, { ...(await body<{ objective: string }>(c, ADVISE)), tools: HARNESS_IDS.filter((h) => engine.settings.harnesses[h].enabled) })],
+    ['GET', /^\/api\/harnesses$/, async () => ({ status: await engine.harnesses(), about: aboutTools() })],
+    ['POST', new RegExp(`^/api/harnesses/(${HARNESS_IDS.join('|')})/check$`), async (c) => (await engine.harnesses([c.params[0] as HarnessId], true))[0]],
     ['GET', new RegExp(`^/api/missions/${id}/events$`), (c) => { store.mission(c.params[0]!); return db.all('SELECT * FROM events WHERE mission_id = ? ORDER BY seq LIMIT 60000', c.params[0]!).map(eventFromRow); }],
     ['GET', new RegExp(`^/api/missions/${id}/export$`), (c) => exportMission(c.params[0]!, c.query.get('format') ?? 'md')],
     ['GET', /^\/api\/journal$/, (c) => {
@@ -108,7 +127,7 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
     ['DELETE', new RegExp(`^/api/roles/${id}$`), (c) => { engine.removeRole(c.params[0]!); return {}; }],
     ['PUT', /^\/api\/settings$/, async (c) => {
       const b = await body<Partial<Settings>>(c, SETTINGS);
-      return engine.saveSettings({ ...engine.settings, ...b, budget: { ...engine.settings.budget, ...b.budget }, appearance: { ...engine.settings.appearance, ...b.appearance } });
+      return engine.saveSettings({ ...engine.settings, ...b, budget: { ...engine.settings.budget, ...b.budget }, appearance: { ...engine.settings.appearance, ...b.appearance }, harnesses: { ...engine.settings.harnesses, ...b.harnesses } });
     }],
     ['POST', /^\/api\/emergency-stop$/, () => { if (lab.running) lab.cancel(); engine.emergencyStop(); return engine.runtime(); }],
     ['POST', /^\/api\/emergency-clear$/, () => { engine.clearEmergency(); return engine.runtime(); }],
@@ -130,12 +149,16 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
     return { name: `${name}.md`, mediaType: 'text/markdown', text };
   };
 
+  const outside = outsideRoutes(engine, { dataDir: o.dataDir, exportMission });
+  const outsideBody = { create: CREATE, start: START, advise: ADVISE };
+
   // Only files that exist when HIVE starts are served. A path is a lookup, never a file system access.
   const files = new Map<string, { data: Buffer; type: string }>();
   if (existsSync(o.webDir)) for (const f of readdirSync(o.webDir)) files.set(`/${f}`, { data: readFileSync(join(o.webDir, f)), type: TYPES[extname(f)] ?? 'application/octet-stream' });
 
   const digest = (s: string) => createHash('sha256').update(s).digest();
   const expected = digest(`Bearer ${o.key}`);
+  const expectedClient = o.clientKey ? digest(`Bearer ${o.clientKey}`) : null;
   let port = o.port;
   const streams = new Set<ServerResponse>();
 
@@ -174,7 +197,26 @@ export async function serve(engine: Engine, o: { port: number; key: string; webD
     if ((req.headers.origin !== undefined && req.headers.origin !== `http://${own}`) || (site !== undefined && site !== 'same-origin' && site !== 'none')) throw new HiveError('forbidden', 'Requests from other sites are not accepted.');
     if (url.pathname === '/api/health') return send(res, 200, { name: 'hive', version: VERSION, instance: o.instance });
     // The key travels in a header. Cookies are never used: browsers share them between all ports of this computer.
-    if (!timingSafeEqual(digest(req.headers.authorization ?? ''), expected)) throw new HiveError('unauthorized', 'The access key is missing or wrong. Run "npm run open" to open HIVE with its key.');
+    const given = digest(req.headers.authorization ?? '');
+    const owner = timingSafeEqual(given, expected);
+    const program = !!expectedClient && timingSafeEqual(given, expectedClient);
+    if (!owner && !program) throw new HiveError('unauthorized', 'The access key is missing or wrong. Run "npm run open" to open HIVE with its key.');
+    if (url.pathname.startsWith('/api/v1/')) {
+      const caller = readCaller(engine, owner ? 'owner' : 'program', req.headers);
+      const gone = new AbortController();
+      res.on('close', () => gone.abort());
+      let found = false;
+      for (const [method, pattern, handler] of outside) {
+        const match = pattern.exec(url.pathname);
+        if (!match) continue;
+        found = true;
+        if (method !== req.method) continue;
+        const call: OutsideCall = { params: match.slice(1), query: url.searchParams, caller, signal: gone.signal, body: async (schema) => validate(outsideBody[schema], await readBody(req), 'invalid_input', 'request') };
+        return send(res, 200, await handler(call));
+      }
+      throw new HiveError(found ? 'invalid_input' : 'not_found', found ? 'This address does not accept this method.' : 'This address does not exist.');
+    }
+    if (!owner) throw new HiveError('forbidden', 'The client key opens only addresses that begin with /api/v1/.');
     if (url.pathname === '/api/stream' && req.method === 'GET') return stream(req, res, Number(url.searchParams.get('after')) || 0);
     let known = false;
     for (const [method, pattern, handler] of routes) {

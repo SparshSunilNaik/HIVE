@@ -1,0 +1,8 @@
+#!/bin/sh
+# Starts the command line of HIVE. Link it into a folder on your search path if you like.
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+exec node "$(dirname "$self")/src/cli.ts" "$@"

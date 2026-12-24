@@ -54,6 +54,7 @@ export class Store {
     return row;
   }
   tasks(missionId: string): Task[] { return this.db.all('SELECT * FROM tasks WHERE mission_id = ? ORDER BY ord', missionId).map(toTask); }
+  agentName(id: string): string | null { return this.db.get<{ name: string }>('SELECT name FROM agents WHERE id = ?', id)?.name ?? null; }
   agents(): Agent[] { return this.db.all('SELECT * FROM agents WHERE active = 1 ORDER BY idx').map(toAgent); }
   roles(): CustomRole[] { return this.db.all('SELECT * FROM custom_roles ORDER BY name').map(toRole); }
   artifacts(missionId: string): Artifact[] { return this.db.all('SELECT * FROM artifacts WHERE mission_id = ? ORDER BY created_at, rowid', missionId).map(toArtifact); }
