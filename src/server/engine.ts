@@ -18,7 +18,7 @@ import { ToolPool } from '../tools/pool.ts';
 import { TOOLS, type ToolContext } from '../tools/registry.ts';
 import { runChecks, type CheckRecord, type Produced } from './check.ts';
 import { Db } from './db.ts';
-import { deliverable } from './deliverable.ts';
+import { countingChecks, deliverable } from './deliverable.ts';
 import { festival, rush } from './demo.ts';
 import { HiveError, asHiveError, redact, type TokenUse } from './errors.ts';
 import { Governor, effectiveLimits } from './governor.ts';
@@ -693,8 +693,11 @@ export class Engine {
       this.settle(spec, r, outcome, failure, records);
       this.finishIfDone(r.missionId);
     } catch (error) {
-      // The mission may have been deleted meanwhile. Nothing else should fail here.
-      if (!this.stopping) console.error('could not store a result:', error instanceof Error ? error.message : error);
+      // Nothing should fail here, except when HIVE is closing. The task must not stay "running" without a worker.
+      if (!this.stopping) {
+        console.error('could not store a result:', error instanceof Error ? error.message : error);
+        this.abandon(r);
+      }
     }
     if (!this.running.size && !this.planning.size) this.quiet();
     this.pump();
@@ -850,6 +853,18 @@ export class Engine {
     });
   }
 
+  /** Ends a task whose result could not be stored. */
+  private abandon(r: Running): void {
+    this.db.tx(() => {
+      const row = this.db.get("SELECT * FROM tasks WHERE id = ? AND lease = ? AND state = 'running'", r.taskId, r.lease);
+      if (!row) return;
+      const failure = new HiveError('internal', 'HIVE could not store this result.');
+      this.db.run("UPDATE attempts SET state = 'failed', error_code = ?, error = ?, finished_at = ? WHERE task_id = ? AND lease = ?", failure.code, failure.message, Date.now(), r.taskId, r.lease);
+      this.failTask(row, failure, false);
+    });
+    this.finishIfDone(r.missionId);
+  }
+
   private record(row: Record<string, any>, c: CheckRecord): void {
     this.db.run('INSERT INTO verifications (mission_id, task_id, attempt, name, method, verdict, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', row.mission_id, row.id, row.attempt, c.check, c.method, c.verdict, redact(c.detail.slice(0, 4000)).slice(0, 2000), Date.now());
     if (c.method !== 'structure' || c.verdict !== 'pass') this.db.event('verification.recorded', { mission: row.mission_id, task: row.id, agent: row.agent_id }, { check: c.check, method: c.method, verdict: c.verdict, detail: redact(c.detail.slice(0, 4000)).slice(0, 300) });
@@ -911,7 +926,7 @@ export class Engine {
     const targetSpec: TaskSpec = JSON.parse(target.spec);
     this.message(verifier.mission_id, 'conflict', { from: verifier.agent_id, to: target.agent_id, fromTask: verifier.id, toTask: target.id, artifact: target.artifact_id, summary: `Rejected: ${targetSpec.title}` });
     if (!this.canReplan(target, targetSpec, 3)) return;
-    const checkers = this.db.all("SELECT * FROM tasks WHERE mission_id = ? AND json_extract(spec, '$.verifies') = ? AND state NOT IN ('pending', 'ready', 'awaiting_approval')", verifier.mission_id, targetSpec.key);
+    const checkers = this.db.all("SELECT * FROM tasks WHERE mission_id = ? AND json_extract(spec, '$.verifies') = ? AND replaced_by IS NULL AND state NOT IN ('pending', 'ready', 'awaiting_approval')", verifier.mission_id, targetSpec.key);
     this.replan(target, checkers, `A check found a problem: ${issues}`);
   }
 
@@ -1137,20 +1152,18 @@ function readAnswer(text: string, spec: Pick<TaskSpec, 'output'> & { checks?: Ch
   return validate(OUTPUT_SCHEMAS[spec.output], value, 'invalid_output', 'answer');
 }
 
-/** What the result is worth, from stored checks alone. Checks of replaced work do not count. */
+/** What the result is worth, from stored checks alone. */
 function judge(store: Store, id: string): Outcome {
   if (store.mission(id).mode === 'simulation') return 'simulated';
-  const tasks = new Map(store.tasks(id).map((t) => [t.id, t]));
-  const byKey = new Map([...tasks.values()].map((t) => [t.key, t]));
-  const current = store.verifications(id).filter((v) => {
-    const t = tasks.get(v.taskId);
-    return t && !t.replacedBy && t.state === 'succeeded' && v.attempt === t.attempt && !(t.verifies && byKey.get(t.verifies)?.replacedBy);
-  });
-  if (current.some((v) => v.verdict === 'fail')) return 'disputed';
-  const usesModel = [...tasks.values()].some((t) => t.executor === 'model' && t.state === 'succeeded');
-  const known = current.some((v) => v.check === 'Known answer');
-  if (current.some((v) => v.method === 'objective' && v.verdict === 'pass')) return usesModel && !known ? 'evidence_checked' : 'verified';
-  return current.some((v) => v.method === 'model' && v.verdict === 'pass') ? 'reviewed' : 'unverified';
+  const tasks = store.tasks(id);
+  const checks = countingChecks(tasks, store.verifications(id));
+  if (checks.some((v) => v.verdict !== 'pass')) return 'disputed';
+  const code = checks.filter((v) => v.method === 'objective');
+  const usesModel = tasks.some((t) => t.executor === 'model' && t.state === 'succeeded');
+  if (code.some((v) => v.check === 'Known answer') || (code.length && !usesModel)) return 'verified';
+  // A word limit is also checked by code, but it says nothing about the truth of the text.
+  if (code.some((v) => tasks.some((t) => t.id === v.taskId && t.tool?.name === 'number_evidence'))) return 'evidence_checked';
+  return checks.some((v) => v.method === 'model') ? 'reviewed' : 'unverified';
 }
 
 export { toAgent };

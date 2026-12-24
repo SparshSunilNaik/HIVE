@@ -1,4 +1,4 @@
-import type { Mission } from '../shared/contracts.ts';
+import type { Mission, Task, Verification } from '../shared/contracts.ts';
 import type { Store } from './store.ts';
 
 const MODE: Record<Mission['mode'], string> = {
@@ -8,6 +8,17 @@ const MODE: Record<Mission['mode'], string> = {
 };
 const line = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
+/** Checks of work that is still in use. Not: checks of replaced work, and the shape of a result. */
+const inUse = (tasks: Task[], checks: Verification[]): Verification[] => {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const byKey = new Map(tasks.map((t) => [t.key, t]));
+  return checks.filter((v) => { const t = byId.get(v.taskId); return t && !t.replacedBy && t.state === 'succeeded' && v.attempt === t.attempt && v.method !== 'structure' && !(t.verifies && byKey.get(t.verifies)?.replacedBy); });
+};
+/** An opinion that names no result it judges is a comment on a draft. A later task uses it, and then the draft is gone. */
+const isComment = (tasks: Task[], v: Verification): boolean => v.method === 'model' && !tasks.find((t) => t.id === v.taskId)?.verifies;
+/** The checks that decide what a result is worth. */
+export const countingChecks = (tasks: Task[], checks: Verification[]): Verification[] => inUse(tasks, checks).filter((v) => !isComment(tasks, v));
+
 /** Assembles the final document. The record at the end comes from stored checks, so a model cannot vouch for itself. */
 export function deliverable(store: Store, mission: Mission, taskId: string): string {
   const { db } = store;
@@ -16,9 +27,11 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
   // Only the list that code numbered counts. The same shape in the text of a model is just text.
   const evidence = deps.filter((d) => JSON.parse(d.spec).tool?.name === 'number_evidence').flatMap((d) => { try { const e = JSON.parse(d.data).evidence; return Array.isArray(e) ? e : []; } catch { return []; } }) as { id: string; quote: string; source: string }[];
 
-  const tasks = new Map(store.tasks(mission.id).map((t) => [t.id, t]));
-  const keys = new Map([...tasks.values()].map((t) => [t.key, t]));
-  const checks = store.verifications(mission.id).filter((v) => { const t = tasks.get(v.taskId); return t && !t.replacedBy && t.state === 'succeeded' && v.attempt === t.attempt && v.method !== 'structure' && !(t.verifies && keys.get(t.verifies)?.replacedBy); });
+  const all = store.tasks(mission.id);
+  const tasks = new Map(all.map((t) => [t.id, t]));
+  const recorded = store.verifications(mission.id);
+  const checks = countingChecks(all, recorded);
+  const comments = inUse(all, recorded).filter((v) => isComment(all, v));
   const code = checks.filter((v) => v.method === 'objective');
   const opinion = checks.filter((v) => v.method === 'model');
   const scripted = checks.filter((v) => v.method === 'simulated');
@@ -46,6 +59,7 @@ export function deliverable(store: Store, mission: Mission, taskId: string): str
     '---', '## What was checked',
     code.length ? `By code:\n\n${grouped(code).join('\n')}` : '',
     opinion.length ? `By another model, which is an opinion and not proof:\n\n${grouped(opinion).join('\n')}` : '',
+    comments.length ? `Comments on drafts, which a later step then used:\n\n${comments.map((v) => `- ${line(v.check)}: ${line(v.detail)}`).join('\n')}` : '',
     scripted.length ? `In the script of this simulation:\n\n${grouped(scripted).join('\n')}` : '',
     !checks.length ? 'Nothing beyond the form of the results.' : '',
     doubts.length ? `## What is not certain\n\n${[...new Set(doubts)].map((d) => `- ${d}`).join('\n')}` : '',
