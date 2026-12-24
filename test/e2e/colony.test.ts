@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { VERSION } from '../../src/shared/contracts.ts';
 import { hive, until, type Hive } from './helpers.ts';
 
 let h: Hive;
@@ -119,4 +120,15 @@ test('the page finds its way back after HIVE restarts', async () => {
   await until(async () => (await h.api('GET', `/missions/${m.id}`)).tasks.filter((t: any) => t.state === 'succeeded').length > 1, 'the mission to go on');
   await page.locator('.now').getByText(/[1-9]\d* of 24 tasks/).waitFor();
   await h.api('POST', `/missions/${m.id}/cancel`);
+});
+
+test('the settings name the version and lead to all license texts', async () => {
+  const { page } = await h.open({ path: '#/settings' });
+  await page.getByText(`HIVE ${VERSION}, `).waitFor();
+  for (const [name, words] of [['Apache License 2.0', 'Apache License'], ['MIT License', 'Jason Miller'], ['Jersey 15', 'SIL OPEN FONT LICENSE'], ['Atkinson Hyperlegible Next', 'SIL OPEN FONT LICENSE']] as const) {
+    const link = await page.getByRole('link', { name, exact: true }).getAttribute('href');
+    const r = await page.request.get(`${h.url}${link}`);
+    assert.equal(r.status(), 200, name);
+    assert.ok((await r.text()).includes(words), name);
+  }
 });

@@ -18,7 +18,8 @@ function assets(): void {
   mkdirSync(out, { recursive: true });
   copyFileSync(join(web, 'index.html'), join(out, 'index.html'));
   copyFileSync(join(web, 'icon.svg'), join(out, 'icon.svg'));
-  for (const [from, to] of [['@fontsource/jersey-15/files/jersey-15-latin-400-normal.woff2', 'jersey.woff2'], ['@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'atkinson.woff2'], ['@fontsource/jersey-15/LICENSE', 'jersey-license.txt'], ['@fontsource-variable/atkinson-hyperlegible-next/LICENSE', 'atkinson-license.txt']] as const) copyFileSync(join(fonts, from), join(out, to));
+  copyFileSync(join(web, '../LICENSE'), join(out, 'license.txt'));
+  for (const [from, to] of [['@fontsource/jersey-15/files/jersey-15-latin-400-normal.woff2', 'jersey.woff2'], ['@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'atkinson.woff2'], ['@fontsource/jersey-15/LICENSE', 'jersey-license.txt'], ['@fontsource-variable/atkinson-hyperlegible-next/LICENSE', 'atkinson-license.txt'], ['preact/LICENSE', 'preact-license.txt']] as const) copyFileSync(join(fonts, from), join(out, to));
 }
 
 export async function buildWeb(): Promise<void> { assets(); await build(options); }

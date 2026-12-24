@@ -1,6 +1,6 @@
 # Progress and decisions
 
-State: 1.0.0-rc.1, release candidate. Pushed to GitHub, not tagged and not released.
+State: 1.0.0, in maintenance. Faults and security problems get fixed. No larger features are planned.
 
 ## Done since 0.9.0-rc.1
 
@@ -11,7 +11,7 @@ State: 1.0.0-rc.1, release candidate. Pushed to GitHub, not tagged and not relea
 - Coding tools and requests of programs in the page, and little helpers in the village
 - Updates that save the data first, tested with data of 0.9.0-rc.1
 - A public website, tested in four browsers. [Published](https://sparshsunilnaik.github.io/HIVE/) with the owner's permission. [How](website.md)
-- Documents for contributors, and a [license proposal](release/license-proposal.md)
+- Documents for contributors, and the [Apache License 2.0](../LICENSE)
 
 ## Decisions
 
@@ -32,7 +32,7 @@ State: 1.0.0-rc.1, release candidate. Pushed to GitHub, not tagged and not relea
 
 The owner allows only runs that publish the website, if they are free. None was needed so far, and there are no workflows. On first inspection the repository had Actions enabled for all actions, with 0 runs. Actions was then turned off for this repository, before the first push. To return to the earlier state: Settings, Actions, General, "Allow all actions".
 
-## Waiting for the owner
+## Decided by the owner for 1.0.0
 
-- The license and the release of 1.0.0.
-- Tests of the coding tools with their own accounts.
+- The Apache License 2.0.
+- No tests of the coding tools with accounts of their makers. The documents say that this was not tested.

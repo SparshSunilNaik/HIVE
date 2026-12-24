@@ -1,5 +1,7 @@
 # Contributing
 
+HIVE is in maintenance: corrections are welcome, larger features are not planned.
+
 Thank you for helping the colony. Bug reports, tests on other computers and small, clear changes are the most useful.
 
 1. **Tell us first** about larger changes, in an issue. It saves you work that does not fit.
@@ -16,5 +18,7 @@ What matters here:
 - **The village stays the village.** Pictures are drawn by code in `web/colony`. Movement shows recorded events, and decoration never pretends to be work.
 
 To connect another coding tool, follow the [adapter guide](docs/adapters.md).
+
+What you contribute comes under the [Apache License 2.0](LICENSE), like the rest of HIVE. Only send work that you may give away, and name the source and license of anything that is not your own.
 
 Do not include keys, private documents, full paths of your computer or copied artwork. Report security problems as described in [SECURITY.md](SECURITY.md), not in an issue.

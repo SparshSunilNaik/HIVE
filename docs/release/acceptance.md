@@ -1,4 +1,4 @@
-# Acceptance of 1.0.0-rc.1
+# Acceptance of 1.0.0
 
 The owner named 26 criteria. Each one has its evidence here, and what is missing.
 
@@ -26,8 +26,8 @@ The owner named 26 criteria. Each one has its evidence here, and what is missing
 | 18 | Tools appear in the interface | met | [Settings](../images/18-coding-tools.jpg), [agent](../images/20-coding-agent.jpg), `test/e2e/tools.test.ts` |
 | 19 | The laboratory is reproducible | met | Fixed problems and seeds. `node scripts/lab-results.ts` measures again. Times differ between computers and runs |
 | 20 | The local tests pass | met | `npm run check`, `npm run test:tools` |
-| 21 | Ready for the public | prepared | README, contributing, security, conduct, templates. The owner decides |
-| 22 | License prepared | prepared | [Proposal](license-proposal.md). Not in force |
+| 21 | Ready for the public | met | README, contributing, security, conduct, templates |
+| 22 | License | met | [Apache License 2.0](../../LICENSE), chosen by the owner. [Parts of others](../../THIRD-PARTY.md), `test/unit/license.test.ts` |
 | 23 | Website | met | [Public](https://sparshsunilnaik.github.io/HIVE/). `test/e2e/site.test.ts` passed on the published copy in four browsers. [How it is made](../website.md) |
 | 24 | No sensitive data | met, with a remark | Search of all commits, texts and pictures. The history names the author's e-mail address, as Git always does |
 | 25 | No GitHub Actions runs | met | 0 runs, 0 workflows, Actions turned off |

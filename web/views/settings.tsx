@@ -69,7 +69,7 @@ export function SettingsView() {
       <section><h2>Backups</h2><p class="hint">A backup holds all missions, results and the journal. To restore one, stop HIVE and run "node src/cli.ts restore" with its name.</p>
         <Button icon="down" onClick={() => attempt(async () => { const b = await post('/backups'); setBackups([b, ...backups]); }, 'The backup was saved.')}>Back up now</Button>
         {backups.length > 0 && <ul class="history">{backups.slice(0, 8).map((b) => <li key={b.name}><code>{b.name}</code><small>{when(b.createdAt)}, {bytes(b.bytes)}</small></li>)}</ul>}</section>
-      <p class="hint">HIVE {VERSION}. The fonts Jersey 15 and Atkinson Hyperlegible Next are used under the SIL Open Font License: <a href="/jersey-license.txt">Jersey</a>, <a href="/atkinson-license.txt">Atkinson</a>.</p>
+      <p class="hint">HIVE {VERSION}, <a href="/license.txt">Apache License 2.0</a>. Copyright 2026 Sparsh Sunil Naik. It uses Preact under the <a href="/preact-license.txt">MIT License</a>, and the fonts <a href="/jersey-license.txt">Jersey 15</a> and <a href="/atkinson-license.txt">Atkinson Hyperlegible Next</a> under the SIL Open Font License.</p>
     </div>
   </>;
 }

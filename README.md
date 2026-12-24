@@ -8,7 +8,7 @@ Meet a little colony of AI agents working together to solve big problems. You gi
 
 ![The colony during a mission](docs/images/03-active-mission.jpg)
 
-HIVE runs on your computer. It needs no account, no cloud service and no API key. This is release candidate 1.0.0-rc.1. It is young software, so please read [what it cannot do yet](docs/limitations.md).
+HIVE runs on your computer. It needs no account, no cloud service and no API key. Version 1.0.0 is young software that was tested on one Mac, and no outside specialist has checked its security. Please read [what it cannot do yet](docs/limitations.md) before you rely on it.
 
 ## Quick start
 
@@ -90,7 +90,7 @@ Agents at work, letters, clocks and check marks come from recorded events. Strol
 - [Troubleshooting](docs/troubleshooting.md)
 - [Tests](docs/testing.md)
 - [How the website is made](docs/website.md)
-- [What is new](docs/release/1.0.0-rc.1.md)
+- [What is new](docs/release/1.0.0.md)
 - [The owner's criteria, with evidence](docs/release/acceptance.md)
 - [Faults found and fixed](docs/release/findings.md)
 - [Progress and decisions](docs/PROGRESS.md)
@@ -108,6 +108,10 @@ The browser tests need Chromium once: `npx playwright install chromium`. Everyth
 
 Would you like to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
 
+## State of the project
+
+HIVE 1.0.0 is complete and in maintenance. Faults and security problems get fixed. No larger features are planned.
+
 ## License
 
-No license has been chosen yet. Until there is one, the usual copyright applies: you may look at the code here, but you have no permission to use, change or share it beyond what GitHub's terms allow. [The proposal](docs/release/license-proposal.md) is waiting for the owner's decision.
+Copyright 2026 Sparsh Sunil Naik. HIVE comes under the [Apache License 2.0](LICENSE): you may use, change and share it, also in products, if you keep the notices and mark your changes. It comes without any warranty. [Parts of others and their licenses](THIRD-PARTY.md).
