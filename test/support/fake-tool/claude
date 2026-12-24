@@ -33,7 +33,7 @@ if (mode === 'flood') {
   go();
   await new Promise(() => {});
 }
-if (mode === 'hang') {
+if ((mode === 'hang' || mode === 'example-model')) {
   process.on('SIGTERM', () => {});
   spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
   setInterval(() => say({ type: 'assistant', message: { content: [] } }), 100);
