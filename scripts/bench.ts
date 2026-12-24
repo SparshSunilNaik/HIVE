@@ -1,9 +1,12 @@
 // Measures HIVE on this computer in about a minute. One thing at a time, because parallel measurements would disturb each other.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { TaskSpec } from '../src/shared/contracts.ts';
+import { DEFAULT_SETTINGS, type TaskSpec } from '../src/shared/contracts.ts';
+import { guardAvailable } from '../src/harness/guard.ts';
+import { HARNESSES } from '../src/harness/registry.ts';
+import { runHarness, tryPatch } from '../src/harness/run.ts';
 import { Db } from '../src/server/db.ts';
 import { Engine } from '../src/server/engine.ts';
 import { buildWeb } from './build-web.ts';
@@ -33,12 +36,40 @@ async function engineRun(name: string, agents: number, workers: number, tasks: n
   const events = db.lastSeq() - from;
   const gaps = db.all('SELECT (finished_at - started_at) AS ms FROM attempts').map((r) => r.ms as number);
   if (time === 0) note(`Scheduler, ${agents} agents, ${tasks} empty tasks, ${workers} workers`, `${Math.round((tasks / took) * 1000).toLocaleString('en-US')} tasks and ${Math.round((events / took) * 1000).toLocaleString('en-US')} journal entries a second`);
-  else {
+  else if (name === 'timed') {
     note(`Overhead per ${time} ms task, ${workers} workers`, `${ms(quantile(gaps, 0.5) - time)} median, ${ms(quantile(gaps, 0.95) - time)} at the 95th percentile`);
     note(`Use of the workers`, `${Math.round(((tasks * time) / workers / took) * 100)}% of the possible maximum`);
   }
+  if (name === 'growth') {
+    const size = () => { db.all('PRAGMA wal_checkpoint(TRUNCATE)'); return statSync(join(dir, `${name}.db`)).size; };
+    note(`Database, for each finished task`, `${(size() / tasks / 1024).toFixed(1)} KB, with ${(events / tasks).toFixed(1)} journal entries`);
+    const start = performance.now();
+    engine.remove(m.id);
+    note(`Deleting a mission with ${tasks} tasks`, ms(performance.now() - start));
+  }
   await engine.close();
   db.close();
+}
+
+// ── Coding tools ─────────────────────────────────────────────────────────
+
+/** A stand-in tool answers at once, so what remains is the work of HIVE: copy, sandbox, process, comparison. */
+async function tools(files: number): Promise<void> {
+  const project = join(realpathSync(dir), `project-${files}`);
+  for (let i = 0; i < files; i++) { if (i % 50 === 0) mkdirSync(join(project, `d${i / 50}`), { recursive: true }); writeFileSync(join(project, `d${Math.floor(i / 50)}/f${i}.js`), `export const n${i} = ${i};\n`.repeat(40)); }
+  writeFileSync(join(project, 'sum.js'), 'export const add = (a, b) => a - b;\n');
+  spawnSync('git', ['init', '-q', project]);
+  const before: number[] = []; const all: number[] = []; const trial: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const begin = performance.now();
+    const r = await runHarness({ harness: HARNESSES.claude, settings: { ...DEFAULT_SETTINGS.harnesses.claude, enabled: true, source: 'account', model: 'fix', path: join(root, 'test/support/fake-tool/claude') }, access: 'write', prompt: 'Fix it.', schema: null, workspace: project, patches: [], local: null, signal: AbortSignal.timeout(60_000) });
+    const took = performance.now() - begin;
+    const start = performance.now();
+    await tryPatch({ workspace: project, patch: r.patch!.text, command: ['node', '--version'], signal: AbortSignal.timeout(60_000) });
+    if (i) { before.push(r.startedMs); all.push(took); trial.push(performance.now() - start); }
+  }
+  note(`Coding tool, project of ${files.toLocaleString('en-US')} files`, `${ms(quantile(before, 0.5))} until the tool starts, ${ms(quantile(all, 0.5))} for a whole run with a stand-in that needs almost no time`);
+  note(`Testing a change, project of ${files.toLocaleString('en-US')} files`, `${ms(quantile(trial, 0.5))} for a fresh copy, the patch and an almost empty command`);
 }
 
 // ── A real server and a real page ────────────────────────────────────────
@@ -104,14 +135,15 @@ async function page(): Promise<void> {
 try {
   const chip = process.platform === 'darwin' ? spawnSync('sysctl', ['-n', 'machdep.cpu.brand_string'], { encoding: 'utf8' }).stdout.trim() : cpus()[0]!.model;
   note('Computer', `${chip}, ${cpus().length} cores, ${Math.round(totalmem() / 2 ** 30)} GB, Node ${process.versions.node}`);
-  await engineRun('empty48', 48, 6, 1500, 0);
-  await engineRun('empty1000', 1000, 16, 1500, 0);
+  for (const agents of [10, 48, 100, 500, 1000, 2000]) await engineRun(`empty${agents}`, agents, agents <= 48 ? 6 : 16, 1500, 0);
+  await engineRun('growth', 48, 6, 1000, 1);
   await engineRun('timed', 48, 6, 300, 50);
+  if (guardAvailable()) { await tools(20); await tools(2000); }
   await buildWeb();
   await server();
   await page();
   await stop('SIGTERM');
-  if (process.argv.includes('--save')) writeFileSync(join(root, 'docs/performance.md'), `# Performance\n\nMeasured by \`npm run bench -- --save\` on ${new Date().toISOString().slice(0, 10)}. The browser was a headless Chromium at 1470 by 830 points with two pixels per point.\n\n| Measurement | Result |\n| --- | --- |\n${out.map(([a, b]) => `| ${a} | ${b} |`).join('\n')}\n\nThe server figures come from scripted tasks, so they show the cost of HIVE itself. The speed of a language model is a matter of your model and your computer.\n`);
+  if (process.argv.includes('--save')) writeFileSync(join(root, 'docs/performance.md'), `# Performance\n\nMeasured by \`npm run bench -- --save\` on ${new Date().toISOString().slice(0, 10)}. The browser was a headless Chromium at 1470 by 830 points with two pixels per point.\n\n| Measurement | Result |\n| --- | --- |\n${out.map(([a, b]) => `| ${a} | ${b} |`).join('\n')}\n\nThe server figures come from scripted tasks, so they show the cost of HIVE itself. The speed of a language model is a matter of your model and your computer. Figures vary by some percent from run to run.\n\n"Agents" are names and roles in the database. The number of workers decides how many tasks run at once, and that number, not the number of agents, decides the speed.\n\n## Before\n\nVersion 0.9.0-rc.1 reached 3,851 tasks a second with 48 agents on the same computer, started in 110 ms and needed 112 MB. These older figures are here for comparison only.\n`);
 } finally {
   if (child! && child.exitCode === null) child.kill('SIGKILL');
   rmSync(dir, { recursive: true, force: true });
