@@ -70,8 +70,10 @@ test('the key leaves the address bar and settings survive a reload', async () =>
 
 test('a website cannot replace the saved key with a made-up one', async () => {
   const { page } = await h.open();
+  // The page looks at the new key and then loads itself again.
+  const loaded = page.waitForEvent('load');
   await page.goto(`${h.url}/#key=${'A'.repeat(43)}`);
-  await page.reload();
+  await loaded;
   await page.getByRole('link', { name: 'New mission' }).waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('hive.key')), h.key);
   assert.doesNotMatch(page.url(), /key=/);

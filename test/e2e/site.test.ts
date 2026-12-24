@@ -3,11 +3,11 @@ import { after, before, test } from 'node:test';
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
 import { buildSite, serveSite } from '../../scripts/build-site.ts';
-import { ENGINE, launch } from './browsers.ts';
+import { ENGINE, SHIFT, launch } from './browsers.ts';
 import { until } from './helpers.ts';
 
 // The public website, served below /HIVE/ as GitHub Pages would.
-const PORT = 4530 + ['chromium', 'firefox', 'webkit', 'chrome'].indexOf(ENGINE);
+const PORT = 4516 + SHIFT;
 const ADDRESS = `http://127.0.0.1:${PORT}/HIVE/`;
 let browser: Browser;
 let stop: () => Promise<void>;

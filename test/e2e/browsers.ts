@@ -6,6 +6,8 @@ import { chromium, firefox, webkit, type Browser, type BrowserType } from 'playw
 /** HIVE_BROWSER chooses the engine for all browser tests: chromium (the default), firefox, webkit, or chrome for the installed one. */
 export const ENGINE = process.env.HIVE_BROWSER ?? 'chromium';
 const engines: Record<string, BrowserType> = { chromium, chrome: chromium, firefox, webkit };
+/** Every engine has its own ports, so that two can be tested at the same time. */
+export const SHIFT = 20 * Object.keys(engines).indexOf(ENGINE);
 export function launch(): Promise<Browser> {
   const type = engines[ENGINE];
   if (!type) throw new Error(`HIVE_BROWSER must be one of: ${Object.keys(engines).join(', ')}`);

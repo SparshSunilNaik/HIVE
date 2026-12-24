@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Browser, BrowserContextOptions, Page } from 'playwright';
-import { launch } from './browsers.ts';
+import { SHIFT, launch } from './browsers.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -11,6 +11,7 @@ export interface Hive { url: string; key: string; dir: string; browser: Browser;
 
 /** A real server on its own port with its own data, and a real browser. Models are scripted, so no test needs one. */
 export async function hive(port: number, settings: object = {}): Promise<Hive> {
+  port += SHIFT;
   const dir = mkdtempSync(join(tmpdir(), 'hive-e2e-'));
   const url = `http://127.0.0.1:${port}`;
   let child: ChildProcess;
