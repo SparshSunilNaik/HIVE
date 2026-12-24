@@ -118,7 +118,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && chosen) 
 render(<Markdown text={festival.result} />, $('#result'));
 
 // Nothing moves while nobody can see it, and nothing starts by itself for people who asked for less motion.
-new IntersectionObserver((list) => { visible = list.at(-1)!.isIntersecting; go(); }, { threshold: 0.15 }).observe(view);
+new IntersectionObserver((list) => { const e = list.at(-1)!; stage.asleep = !e.isIntersecting; visible = e.intersectionRatio >= 0.15; go(); }, { threshold: [0, 0.15] }).observe(view);
 document.addEventListener('visibilitychange', go);
 setPlaying(!still.matches);
 report();

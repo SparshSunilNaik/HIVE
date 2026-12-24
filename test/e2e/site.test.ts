@@ -58,6 +58,19 @@ test(`people and houses of the village tell what they do (${ENGINE})`, async () 
   await page.locator('.card').waitFor({ state: 'hidden' });
 });
 
+test(`the village rests while it is out of sight (${ENGINE})`, async () => {
+  const { page } = await open();
+  await until(async () => (await step(page)) > 1, 'the recording to move');
+  await page.locator('footer').scrollIntoViewIfNeeded();
+  const frames = () => page.evaluate(() => (window as any).hiveStage.stats.frames as number);
+  await until(async () => { const a = await frames(); await page.waitForTimeout(300); return a === await frames(); }, 'the drawing to stop');
+  const at = await step(page);
+  await page.waitForTimeout(700);
+  assert.equal(await step(page), at, 'the recording waits as well');
+  await page.locator('.view').scrollIntoViewIfNeeded();
+  await until(async () => (await step(page)) > at, 'the recording to go on');
+});
+
 test(`the wheel scrolls the page also above the village (${ENGINE})`, async () => {
   const { page } = await open();
   await page.locator('canvas').hover();

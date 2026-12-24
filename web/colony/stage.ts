@@ -71,6 +71,10 @@ export class Stage {
   timeScale = 1;
   /** Measured, for the performance report. */
   stats = { frames: 0, ms: 0, worst: 0 };
+  private resting = false;
+  /** Draws nothing while the canvas is out of sight. */
+  get asleep(): boolean { return this.resting; }
+  set asleep(v: boolean) { if (v === this.resting) return; this.resting = v; if (!v) { this.last = 0; this.wake(); } }
 
   constructor(canvas: HTMLCanvasElement, options: StageOptions) {
     this.canvas = canvas;
@@ -318,7 +322,7 @@ export class Stage {
 
   private tick = (time: number): void => {
     this.raf = 0;
-    if (document.hidden) return;
+    if (document.hidden || this.resting) return;
     const dt = this.last ? Math.min(0.1, (time - this.last) / 1000) : 0.016;
     this.last = time;
     this.now = time;
