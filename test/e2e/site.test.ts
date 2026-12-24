@@ -6,12 +6,12 @@ import { buildSite, serveSite } from '../../scripts/build-site.ts';
 import { ENGINE, SHIFT, launch } from './browsers.ts';
 import { until } from './helpers.ts';
 
-// The public website, served below /HIVE/ as GitHub Pages would.
+// The public website, served below /HIVE/ as GitHub Pages would. HIVE_SITE tests a published copy instead, such as https://sparshsunilnaik.github.io/HIVE/
 const PORT = 4516 + SHIFT;
-const ADDRESS = `http://127.0.0.1:${PORT}/HIVE/`;
+const ADDRESS = process.env.HIVE_SITE ?? `http://127.0.0.1:${PORT}/HIVE/`;
 let browser: Browser;
 let stop: () => Promise<void>;
-before(async () => { await buildSite(); stop = await serveSite(PORT); browser = await launch(); });
+before(async () => { if (!process.env.HIVE_SITE) { await buildSite(); stop = await serveSite(PORT); } browser = await launch(); });
 after(async () => { await browser?.close(); await stop?.(); });
 
 async function open(o: BrowserContextOptions = {}): Promise<{ page: Page; bad: string[] }> {
@@ -113,4 +113,15 @@ test(`the keyboard reaches everything (${ENGINE})`, { skip: ENGINE === 'webkit' 
   const seen = new Set<string>();
   for (let i = 0; i < 50; i++) { seen.add(await page.evaluate(() => { const e = document.activeElement as HTMLElement; return e.id || e.getAttribute('aria-label') || e.textContent!.trim(); })); await page.keyboard.press('Tab'); }
   for (const name of ['night', 'play', 'seek', 'Say hello to Bean', 'copy']) assert.ok(seen.has(name), name);
+});
+
+test(`a shared link shows a picture and a description (${ENGINE})`, async () => {
+  const { page } = await open();
+  const meta = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('meta[property], meta[name]')].map((m) => [m.getAttribute('property') ?? m.getAttribute('name'), m.getAttribute('content')])));
+  const home = 'https://sparshsunilnaik.github.io/HIVE/';
+  assert.deepEqual([meta['og:url'], await page.locator('link[rel=canonical]').getAttribute('href'), meta['twitter:card']], [home, home, 'summary_large_image']);
+  assert.ok(meta['og:title'] && meta['og:description'] && meta['og:image:alt']);
+  assert.ok(meta['og:image'].startsWith(home));
+  const size = await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); return [i.naturalWidth, i.naturalHeight].map(String); }, new URL(meta['og:image'].slice(home.length), ADDRESS).href);
+  assert.deepEqual(size, [meta['og:image:width'], meta['og:image:height']]);
 });

@@ -58,7 +58,13 @@ export function page(d: SiteData): string {
 <meta property="og:title" content="HIVE: Little minds. Big ideas.">
 <meta property="og:description" content="Meet a little colony of AI agents working together to solve big problems.">
 <meta property="og:image" content="https://sparshsunilnaik.github.io/HIVE/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The pixel village of HIVE, where little agents work in open houses around a lantern tree.">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="HIVE">
+<meta property="og:url" content="https://sparshsunilnaik.github.io/HIVE/">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://sparshsunilnaik.github.io/HIVE/">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preload" href="jersey.woff2" as="font" type="font/woff2" crossorigin>
