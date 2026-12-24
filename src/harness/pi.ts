@@ -8,7 +8,7 @@ export const pi: Harness = {
   id: 'pi', label: 'Pi', command: 'pi', homepage: 'https://github.com/earendil-works/pi', license: 'MIT', install: 'https://github.com/earendil-works/pi#readme',
   capabilities: { streaming: true, schema: false, usage: true, edit: true, localModel: true, mcpClient: true },
   confinement: 'guard', guarded: true,
-  limits: ['Has no permission system of its own. HIVE runs it only inside the macOS sandbox.', 'Has no shell here, so it cannot run tests itself.'],
+  limits: ['Has no permission system of its own. HIVE runs it only inside the macOS sandbox.', 'With your account, HIVE does not let it change its login file, because Pi can start programs from there. When the login has to be renewed, open Pi yourself.', 'Has no shell here, so it cannot run tests itself.'],
   prepare(job) {
     return {
       args: [
@@ -20,7 +20,8 @@ export const pi: Harness = {
       stdin: job.prompt,
       ...(job.local
         ? { files: [{ path: join(job.state, 'models.json'), text: JSON.stringify({ providers: { 'hive-local': { baseUrl: `${job.local.url}/v1`, api: 'openai-completions', apiKey: 'local', models: [{ id: job.local.model, contextWindow: job.local.contextTokens, maxTokens: Math.min(8192, Math.floor(job.local.contextTokens / 2)) }] } } }) }] }
-        : { own: { read: [join(job.home, '.pi')], write: [join(job.home, '.pi/agent')] } }),
+        // Even its login file can name a program to start, so Pi may write nothing but the lock.
+        : { own: { read: ['auth.json', 'models.json', 'settings.json'].map((f) => join(job.home, '.pi/agent', f)), write: [join(job.home, '.pi/agent/auth.json.lock')] } }),
     };
   },
   reader() {

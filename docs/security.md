@@ -25,8 +25,9 @@ Claude Code, Codex, Pi and OpenCode are switched off until you switch them on in
 
 - **It works on a copy.** Each run gets a private folder with a copy of your project. The original is never changed. You get a patch, and you decide whether to apply it.
 - **Secrets stay behind.** Files with usual names for keys and passwords, links, and the project's own settings for coding tools are not copied. The result lists what was left out. A password inside an ordinary source file is copied, because HIVE cannot recognise it.
-- **Git never reads the settings of your project.** They can start programs. HIVE lists the files with a history folder of its own, and refuses a repository that a tool creates inside the copy.
+- **Git never reads the settings of your project.** They can start programs. HIVE lists the files with a history folder of its own, and refuses a repository that a tool creates inside the copy. On macOS Git itself also runs in the sandbox, in case there is a trick that nobody knows yet.
 - **On macOS a sandbox stands around it.** The tool cannot read your home folder, other disks or temporary files of other programs, apart from its own login when you let it use your account, and it can write only to its job folder. Codex brings its own sandbox, and HIVE uses that one. On other systems HIVE has no sandbox and says so.
+- **With your account, a tool may write only what it needs in your home folder.** Claude Code: its login. OpenCode: its history, its log and the output of tools. Pi: nothing, because even its login file can name a program to start. Codex keeps its own records, and the commands of its model cannot reach them. Settings, hooks, extensions and instructions stay out of reach, because they would run later without a sandbox.
 - **Test commands** run in the same sandbox without any network. HIVE starts one program with its arguments and never a shell.
 - **With your account, the tool needs the internet.** What it can read, it could also send. That is the content of the copy, not the rest of your computer. With a model on this computer, it reaches only this computer.
 - **Limits:** one tool at a time, a time limit for each run, a number of runs for each mission. HIVE stops the whole family of processes when time is up or when you press stop.
@@ -61,9 +62,11 @@ HIVE itself connects to the model server in Settings and to nothing else. Coding
 
 ## Review before version 1.0
 
-A second AI agent reviewed the coding tools, the API for programs, the MCP server and the command line. It found three faults and showed all three by running code. All are fixed, with tests in `test/unit/workspace.test.ts` that failed before.
+A second AI agent reviewed the coding tools, the API for programs, the MCP server and the command line. It found three faults and showed all three by running code. While these were fixed, two more came up. All are fixed, with tests in `test/unit/workspace.test.ts` and `test/unit/escape.test.ts` that failed before.
 
-The serious one: a project with a crafted Git configuration could start a program outside the sandbox when HIVE listed its files. This code was never part of a published version. [The register](release/findings.md) has the details.
+Two were serious. A project with a crafted Git configuration could start a program outside the sandbox when HIVE listed its files. And a tool that used the owner's account could write into its own folder in the home folder. With Pi, a hostile project could have planted something there that runs the next time. This code was never part of a published version.
+
+Afterwards one hostile project with every trick we know went through every place where HIVE starts a program: the copy, reading and changing with a tool, building on a patch, the test command, and whole missions. The four real tools did the same in both modes, with a model that tries to plant files. Nothing started and nothing was planted. The tests first prove that the trap works without protection. [The register](release/findings.md) has the details.
 
 ## Review before 0.9.0-rc.1
 

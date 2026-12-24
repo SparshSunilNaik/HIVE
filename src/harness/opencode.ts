@@ -18,13 +18,11 @@ export const opencode: Harness = {
     const model = job.local ? `hive-local/${job.local.model}` : job.model;
     return {
       args: ['run', '--standalone', '--format', 'json', '--title', 'HIVE task', '--agent', 'hive', ...(model ? ['--model', model] : [])],
-      env: job.local ? { XDG_CONFIG_HOME: join(job.state, 'config'), XDG_DATA_HOME: join(job.state, 'data'), XDG_CACHE_HOME: join(job.state, 'cache'), XDG_STATE_HOME: join(job.state, 'state') } : ({} as Record<string, string>),
+      env: job.local ? { XDG_CONFIG_HOME: join(job.state, 'config'), XDG_DATA_HOME: join(job.state, 'data'), XDG_CACHE_HOME: join(job.state, 'cache'), XDG_STATE_HOME: join(job.state, 'state') } : { XDG_CACHE_HOME: join(job.state, 'cache'), XDG_STATE_HOME: join(job.state, 'state') } as Record<string, string>,
       stdin: job.prompt,
       files: [{ path: join(job.cwd, 'opencode.json'), text: JSON.stringify(settings) }],
-      ...(job.local ? {} : (() => {
-        const dirs = ['.config/opencode', '.local/share/opencode', '.local/state/opencode', '.cache/opencode'].map((d) => join(job.home, d));
-        return { own: { read: dirs, write: dirs.slice(1) } };
-      })()),
+      // Its history, its log and the output of tools. Not its settings, plugins, programs or caches, which it would run later.
+      ...(job.local ? {} : { own: { read: ['.config/opencode', '.local/share/opencode'].map((d) => join(job.home, d)), write: [`${join(job.home, '.local/share/opencode/opencode')}*`, `${join(job.home, '.local/share/opencode/auth.json')}*`, ...['log', 'shell', 'tool-output'].map((d) => join(job.home, '.local/share/opencode', d))] } }),
     };
   },
   reader() {

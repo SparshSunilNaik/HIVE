@@ -3,6 +3,8 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, normalize, resolve as absolute, sep } from 'node:path';
 import { HiveError, redact } from '../server/errors.ts';
+import { GUARD, guardAvailable, profile } from './guard.ts';
+import { findProgram, programFolders } from './registry.ts';
 import { SECRET_DIRS, SECRET_NAME, listFiles } from '../tools/files.ts';
 
 const PREFIX = 'hive-job-';
@@ -40,15 +42,21 @@ export function closeJob(root: string): void {
 /**
  * Git with fixed settings: nothing from the owner's configuration, no hooks, no helpers, no filters, and no way to fetch
  * anything. It always gets a history folder that HIVE made. The configuration of a project can start programs in more
- * ways than one can switch off, so Git never gets to see it.
+ * ways than one can switch off, so Git never gets to see it. And should there be one more trick, the macOS sandbox stands
+ * around Git as well: it reads what it must, writes only in the private folder, and has no network.
  */
-function git(args: string[], o: { cwd: string; dir: { git: string; cwd: string }; index?: string; input?: string; signal?: AbortSignal }): Promise<string> {
+export function git(args: string[], o: { cwd: string; dir: { git: string; cwd: string }; index?: string; read?: string[]; input?: string; signal?: AbortSignal }): Promise<string> {
   const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: '/var/empty', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', LC_ALL: 'C', GIT_DIR: o.dir.git, GIT_WORK_TREE: o.dir.cwd, ...(o.index ? { GIT_INDEX_FILE: o.index } : {}) };
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'core.symlinks=true', '-c', 'diff.external=', ...args],
+    const program = findProgram('git');
+    if (!program) return reject(new HiveError('provider_unavailable', 'Git is not installed. HIVE needs it to compare changes.'));
+    const job = dirname(o.dir.git);
+    const fence = guardAvailable() ? [GUARD, '-p', profile({ read: [...programFolders(program), ...(o.read ?? [])], write: [job], network: 'none' })] : [];
+    const [file, ...before] = [...fence, program];
+    const child = execFile(file!, [...before, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'core.quotepath=false', '-c', 'core.symlinks=true', '-c', 'diff.external=', ...args],
       { cwd: o.cwd, env, maxBuffer: 64_000_000, timeout: 60_000, ...(o.signal ? { signal: o.signal } : {}) }, (error, out, err) => {
         if (!error) return resolve(out);
-        reject(new HiveError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'provider_unavailable' : 'internal', (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'Git is not installed. HIVE needs it to compare changes.' : `Git reported: ${redact(err || error.message).trim().slice(0, 300)}`));
+        reject(new HiveError('internal', `Git reported: ${redact(err || error.message).trim().slice(0, 300)}`));
       });
     child.stdin?.on('error', () => { /* git may stop reading early */ });
     child.stdin?.end(o.input ?? '');
@@ -78,7 +86,7 @@ async function projectFiles(source: string): Promise<string[]> {
     await git(['init', '-q', '--template='], { cwd: scratch.cwd, dir: { git: scratch.git, cwd: scratch.cwd } });
     const shared = join(repo.git, 'commondir');
     const rules = join(existsSync(shared) ? absolute(repo.git, readFileSync(shared, 'utf8').trim()) : repo.git, 'info/exclude');
-    const list = (index?: string) => git(['ls-files', '-coz', '--exclude-standard', ...(existsSync(rules) ? [`--exclude-from=${rules}`] : [])], { cwd: source, dir, ...(index ? { index } : {}) });
+    const list = (index?: string) => git(['ls-files', '-coz', '--exclude-standard', ...(existsSync(rules) ? [`--exclude-from=${rules}`] : [])], { cwd: source, dir, read: [repo.top, repo.git, dirname(dirname(rules))], ...(index ? { index } : {}) });
     // The index names files that are tracked although a rule ignores them. An index that needs more than itself is left aside.
     const index = join(repo.git, 'index');
     const out = existsSync(index) ? await list(index).catch(() => list()) : await list();

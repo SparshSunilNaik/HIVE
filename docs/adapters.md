@@ -38,6 +38,7 @@ An adapter describes one coding tool in about 60 lines. The scheduler, the proce
 ## Rules
 
 - Never read, copy or print a login. `own.read` names files that the *tool* may read. HIVE does not open them.
+- `own.write` names only the login and pure data. Never settings, hooks, extensions, instructions or programs: they would run later without a sandbox. Add the paths of your tool to `test/unit/escape.test.ts` and `test/tools/hostile.test.ts`.
 - Never use a switch that turns off all permission questions, unless HIVE's sandbox stands around the tool and the tool has only the abilities that the task needs.
 - Access `none` means no files at all. `read` means that a change in the copy is thrown away. `write` still means a copy.
 - An unknown line is ignored. A missing final answer is an error and never a success.

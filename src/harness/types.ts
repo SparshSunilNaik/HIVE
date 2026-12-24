@@ -33,7 +33,10 @@ export interface Launch {
   stdin: string;
   /** Files to create first, below `config`, `state` or `cwd`. */
   files?: { path: string; text: string }[];
-  /** Own files of the tool in the home folder, such as its login. HIVE never opens them. */
+  /**
+   * Own files of the tool in the home folder, such as its login. HIVE never opens them. Name single files and pure data.
+   * Whatever the tool would run or obey the next time (settings, hooks, extensions, instructions) must not be in `write`.
+   */
   own?: { read: string[]; write: string[] };
 }
 

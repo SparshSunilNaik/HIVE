@@ -33,7 +33,8 @@ export const claude: Harness = {
         ...(job.local ? { CLAUDE_CONFIG_DIR: job.state, ANTHROPIC_BASE_URL: job.local.url, ANTHROPIC_AUTH_TOKEN: 'local', ANTHROPIC_MODEL: job.local.model, ANTHROPIC_DEFAULT_HAIKU_MODEL: job.local.model } : {}),
       },
       stdin: job.prompt,
-      ...(job.local ? {} : { own: { read: [join(job.home, '.claude'), join(job.home, 'Library/Keychains')], write: [join(job.home, '.claude'), `${join(job.home, '.claude.json')}*`] } }),
+      // Only its login. Settings, hooks, plugins and shell snapshots would run later, outside the sandbox.
+      ...(job.local ? {} : { own: { read: [`${join(job.home, '.claude/.credentials.json')}*`, join(job.home, '.claude.json'), join(job.home, 'Library/Keychains')], write: [`${join(job.home, '.claude/.credentials.json')}*`, join(job.home, '.claude.lock')] } }),
     };
   },
   reader() {

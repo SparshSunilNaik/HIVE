@@ -47,5 +47,8 @@ Another independent reviewer read and ran a frozen copy (commit `d13c918`). None
 | S2 | Medium | Files such as `.npmrc`, `.git-credentials`, `prod.env` and `terraform.tfvars` were copied for the tool | yes | fixed, test |
 | S3 | Medium | A project could tell Git to track the settings that HIVE writes for a tool, so that they became part of the patch. New files that the project ignores were missing without a word | yes | fixed, test. The report names them |
 | S4 | Medium | A repository that a tool creates inside the copy was only refused after Git had looked at it. Found while fixing S1 | yes, that it was looked at | fixed, test |
+| S5 | High | A tool that used the owner's account could write into its whole own folder in the home folder, where settings, hooks and extensions run later without a sandbox. The other tools refused by themselves. Pi has no limits of its own, and the real program overwrote its login file in a decoy home folder. Found after the review, while checking S1 on all paths | yes, with real Pi | fixed, test. Each tool may write only named files, and Pi none |
+
+S1, S4 and S5 are also covered by `test/unit/escape.test.ts` and, with the four real tools, by `test/tools/hostile.test.ts`. Git now runs inside the macOS sandbox as a second layer.
 
 The reviewer found no fault in: the keys and origin checks, the separation of programs and owner, the handling of commands, links and paths, the display of model text, and the filter for environment variables.
